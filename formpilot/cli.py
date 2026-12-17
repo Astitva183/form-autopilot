@@ -1,0 +1,450 @@
+"""Command-line interface. Run ``formpilot`` with no arguments for the wizard."""
+
+import contextlib
+import json
+from pathlib import Path
+from typing import Any, Dict, Iterator, List, Optional
+
+import typer
+
+from . import __version__, store
+from .data_io import DataError, load_rows, save_rows
+from .display import console, err, form_markdown, form_overview, issues_table, show_answers, show_body
+from .fetcher import FormError
+from .gen.ai_api import PROVIDERS, AIError, generate as ai_generate, resolve_config
+from .gen.ai_prompt import build_prompt
+from .gen.random_gen import RandomFiller, random_rows
+from .payload import prefill_link
+from .profile import load_profile, map_profile, profile_path, save_profile
+from .schema import Form, QType
+from .submitter import parse_delay, run as run_submit
+from .templating import TemplateError
+from .validator import RowResult, validate_rows
+
+app = typer.Typer(
+    add_completion=False,
+    rich_markup_mode="rich",
+    help="Inspect a public Google Form, then fill it with random, preloaded or AI-generated answers.\n\n"
+         "Run [bold]formpilot[/bold] with no arguments for an interactive wizard.",
+)
+profile_app = typer.Typer(help="Your saved details (name, email, phone…), matched to questions by title.")
+app.add_typer(profile_app, name="profile")
+
+FORM_HELP = "Form link (…/viewform, forms.gle/…) or a schema .json saved by `fetch --json`."
+
+
+@contextlib.contextmanager
+def errors() -> Iterator[None]:
+    try:
+        yield
+    except (FormError, DataError, AIError, TemplateError, ValueError) as e:
+        err.print(f"[red]error:[/red] {e}")
+        raise typer.Exit(1)
+    except KeyboardInterrupt:
+        err.print("[yellow]cancelled[/yellow]")
+        raise typer.Exit(130)
+
+
+def get_form(ref: str, show: bool = False) -> Form:
+    with err.status("Reading form…"):
+        form, changes, source = store.load_form(ref)
+    if show:
+        form_overview(form, changes, source)
+    else:
+        if source == "cache":
+            err.print("[yellow]offline: using the cached copy of this form[/yellow]")
+        if changes:
+            err.print(f"[yellow]! the form changed since it was last fetched ({len(changes)} change(s)); "
+                      f"run `formpilot fetch` to see them[/yellow]")
+    return form
+
+
+def load_weights(path: Optional[str]) -> Dict[str, Any]:
+    if not path:
+        return {}
+    import yaml
+
+    data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    if not isinstance(data, dict):
+        raise DataError(f"{path}: expected key: value pairs")
+    return data
+
+
+def parse_sets(sets: Optional[List[str]]) -> Dict[str, str]:
+    out = {}
+    for s in sets or []:
+        if "=" not in s:
+            raise ValueError(f"--set {s!r}: use KEY=VALUE (separate checkbox choices with ;)")
+        k, v = s.split("=", 1)
+        out[k.strip()] = v.strip()
+    return out
+
+
+def make_filler(form: Form, weights: Optional[str], seed: Optional[int], locale: Optional[str],
+                skip_optional: float, fill_blanks: bool = True) -> RandomFiller:
+    """fill_blanks=False still answers {{random}} cells, but leaves blank cells blank."""
+    return RandomFiller(form, load_weights(weights), skip_optional=skip_optional, seed=seed, locale=locale,
+                        fill_blanks=fill_blanks)
+
+
+def prepare(form: Form, rows: List[Dict[str, Any]], *, filler: Optional[RandomFiller] = None,
+            use_profile: bool = False, sets: Optional[Dict[str, str]] = None) -> List[RowResult]:
+    profile = load_profile()
+    defaults = map_profile(form, profile) if use_profile else {}
+    if use_profile and not profile:
+        err.print(f"[yellow]profile is empty ({profile_path()}); add details with `formpilot profile set`[/yellow]")
+    rows = [{**row, **(sets or {})} for row in rows]
+    return validate_rows(form, rows, filler=filler, profile=profile, defaults=defaults,
+                         rng=filler.rng if filler else None)
+
+
+def summary(results: List[RowResult]) -> None:
+    ok = sum(r.ok for r in results)
+    fixed = sum(1 for r in results for i in r.issues if i.level == "fixed")
+    colour = "green" if ok == len(results) else "yellow"
+    console.print(f"[{colour}]{ok}/{len(results)} response(s) valid[/]" + (f", {fixed} value(s) auto-fixed" if fixed else ""))
+
+
+# ---------------------------------------------------------------------------
+# commands
+# ---------------------------------------------------------------------------
+@app.callback(invoke_without_command=True)
+def _root(ctx: typer.Context,
+          version: bool = typer.Option(False, "--version", "-V", help="Show the version and exit.")) -> None:
+    if version:
+        console.print(f"formpilot {__version__}")
+        raise typer.Exit()
+    if ctx.invoked_subcommand is None:
+        from .wizard import run_wizard
+
+        run_wizard()
+
+
+@app.command()
+def fetch(
+    form_ref: str = typer.Argument(..., metavar="FORM", help=FORM_HELP),
+    json_out: Optional[Path] = typer.Option(None, "--json", help="Save the parsed schema as JSON (reusable offline)."),
+    md_out: Optional[Path] = typer.Option(None, "--md", help="Save a Markdown description of the form."),
+) -> None:
+    """Show everything in a form: pages, questions, keys, options, rules, branching."""
+    with errors():
+        form = get_form(form_ref, show=True)
+        if json_out:
+            store.save_form(form, json_out)
+            console.print(f"[green]schema saved to {json_out}[/green]")
+        if md_out:
+            md_out.write_text(form_markdown(form), encoding="utf-8")
+            console.print(f"[green]markdown saved to {md_out}[/green]")
+        console.print("[dim]Next: `formpilot template FORM -o answers.json`, `formpilot prompt FORM`, "
+                      "or `formpilot submit FORM --random --dry-run`[/dim]")
+
+
+@app.command()
+def template(
+    form_ref: str = typer.Argument(..., metavar="FORM", help=FORM_HELP),
+    out: Path = typer.Option(..., "-o", "--out", help="File to write: .json, .yaml, .csv, .tsv or .jsonl"),
+    n: int = typer.Option(1, "-n", help="Number of rows."),
+    example: bool = typer.Option(False, "--example", help="Fill rows with random example answers instead of blanks."),
+    seed: Optional[int] = typer.Option(None, help="Random seed for --example."),
+) -> None:
+    """Write a data file with one column per question, for you (or an AI) to fill in."""
+    with errors():
+        write_template(get_form(form_ref), out, n, example, seed)
+
+
+def write_template(form: Form, out: Path, n: int = 1, example: bool = False, seed: Optional[int] = None) -> None:
+    if example:
+        rows = random_rows(form, n, RandomFiller(form, seed=seed, skip_optional=0.0))
+    else:
+        rows = [{f.key: ([] if f.multi else "") for f in form.fillable} for _ in range(n)]
+    if out.suffix.lower() == ".json":
+        fields = {f.key: f"{f.display_title} | {f.type.label} | {'required' if f.required else 'optional'} | "
+                         + (" / ".join(f.choices) if f.is_choice else f.value_hint())
+                  for f in form.fillable}
+        out.write_text(json.dumps({"_fields": fields, "responses": rows}, indent=2, ensure_ascii=False) + "\n",
+                       encoding="utf-8")
+    else:
+        save_rows(str(out), rows, form)
+    console.print(f"[green]wrote {n} row(s) to {out}[/green]  ·  keys can also be question titles or entry ids; "
+                  "use {{random}}, {{today}}, {{faker:name}}… inside values")
+
+
+@app.command()
+def prompt(
+    form_ref: str = typer.Argument(..., metavar="FORM", help=FORM_HELP),
+    n: int = typer.Option(20, "-n", help="How many responses to ask for."),
+    persona: Optional[str] = typer.Option(None, "--persona", "-p", help='Who answers, e.g. "first-year students in Pune".'),
+    instructions: Optional[str] = typer.Option(None, "--instructions", "-i", help="Extra instructions for the AI."),
+    skip_optional: float = typer.Option(0.25, help="Rough share of optional questions left blank."),
+    out: Optional[Path] = typer.Option(None, "-o", "--out", help="Save the prompt to a file."),
+    copy: bool = typer.Option(False, "--copy", "-c", help="Copy the prompt to the clipboard."),
+) -> None:
+    """Make a ready prompt to paste into ChatGPT, Claude, Gemini… (no API key needed)."""
+    with errors():
+        form = get_form(form_ref)
+        text = build_prompt(form, n, persona, instructions, skip_optional)
+        if out:
+            out.write_text(text, encoding="utf-8")
+            err.print(f"[green]prompt saved to {out}[/green]")
+        if copy:
+            try:
+                import pyperclip
+
+                pyperclip.copy(text)
+                err.print("[green]prompt copied to the clipboard[/green]")
+            except Exception as e:  # pyperclip missing or no clipboard
+                err.print(f"[yellow]could not copy ({e}); install with: pip install pyperclip[/yellow]")
+        if not out and not copy:
+            print(text)
+        err.print("[dim]Paste it into any AI chat, save the JSON reply as responses.json, then run:\n"
+                  f"  formpilot validate {form_ref} responses.json\n"
+                  f"  formpilot submit {form_ref} --data responses.json --dry-run[/dim]")
+
+
+@app.command()
+def generate(
+    form_ref: str = typer.Argument(..., metavar="FORM", help=FORM_HELP),
+    mode: str = typer.Option("random", "--mode", "-m", help="random | ai"),
+    n: int = typer.Option(10, "-n", help="How many responses."),
+    out: Path = typer.Option(Path("responses.json"), "-o", "--out", help="Output file (.json/.csv/.yaml/.jsonl)."),
+    weights: Optional[str] = typer.Option(None, "--weights", "-w", help="Weights YAML for random mode."),
+    seed: Optional[int] = typer.Option(None, help="Random seed (repeatable output)."),
+    locale: Optional[str] = typer.Option(None, help="Faker locale for names etc., e.g. en_IN, de_DE."),
+    skip_optional: float = typer.Option(0.25, help="Chance an optional question is left blank."),
+    persona: Optional[str] = typer.Option(None, "--persona", "-p", help="AI mode: who answers."),
+    instructions: Optional[str] = typer.Option(None, "--instructions", "-i", help="AI mode: extra instructions."),
+    provider: Optional[str] = typer.Option(None, help=f"AI mode: {', '.join(PROVIDERS)}."),
+    base_url: Optional[str] = typer.Option(None, help="AI mode: any OpenAI-compatible base URL."),
+    model: Optional[str] = typer.Option(None, help="AI mode: model name."),
+    api_key: Optional[str] = typer.Option(None, help="AI mode: API key (better: env var)."),
+    batch_size: int = typer.Option(10, help="AI mode: responses per request."),
+    temperature: float = typer.Option(1.0, help="AI mode: sampling temperature."),
+) -> None:
+    """Generate a validated data file, with the random generator or an AI API."""
+    with errors():
+        form = get_form(form_ref)
+        if mode == "random":
+            filler = make_filler(form, weights, seed, locale, skip_optional)
+            rows = random_rows(form, n, filler)
+        elif mode == "ai":
+            cfg = resolve_config(provider, base_url, model, api_key, temperature)
+            err.print(f"[dim]model {cfg.model} at {cfg.base_url}[/dim]")
+            with err.status("Asking the AI…") as status:
+                def progress(batch: int, ok: int, bad: int) -> None:
+                    status.update(f"Asking the AI… batch {batch}: {ok}/{n} valid, {bad} rejected")
+
+                results, rejected = ai_generate(form, n, cfg, persona=persona, instructions=instructions,
+                                                batch_size=batch_size, skip_optional=skip_optional, on_batch=progress)
+            rows = [r.answers for r in results]
+            if rejected:
+                err.print(f"[yellow]{rejected} AI response(s) were invalid or duplicates and were dropped[/yellow]")
+            if len(rows) < n:
+                err.print(f"[yellow]only got {len(rows)} of {n} valid responses[/yellow]")
+        else:
+            raise ValueError("--mode must be random or ai")
+        save_rows(str(out), rows, form)
+        console.print(f"[green]{len(rows)} response(s) saved to {out}[/green]")
+        console.print(f"[dim]Next: formpilot submit {form_ref} --data {out} --dry-run[/dim]")
+
+
+@app.command()
+def validate(
+    form_ref: str = typer.Argument(..., metavar="FORM", help=FORM_HELP),
+    data: str = typer.Argument(..., help="Answers file (.json/.jsonl/.yaml/.csv/.tsv)."),
+    fix_out: Optional[Path] = typer.Option(None, "--fix", "-o", help="Write cleaned, valid rows to this file."),
+    fill_random: bool = typer.Option(False, "--fill-random", help="Fill blank answers with random ones."),
+    use_profile: bool = typer.Option(False, "--profile", help="Fill blanks from your saved profile."),
+    weights: Optional[str] = typer.Option(None, "--weights", "-w"),
+    seed: Optional[int] = typer.Option(None),
+    quiet: bool = typer.Option(False, "-q", "--quiet", help="Hide auto-fixes."),
+) -> None:
+    """Check a data file against the form and explain every problem."""
+    with errors():
+        form = get_form(form_ref)
+        rows = load_rows(data)
+        filler = make_filler(form, weights, seed, None, 0.25, fill_blanks=fill_random)
+        results = prepare(form, rows, filler=filler, use_profile=use_profile)
+        bad = issues_table(results, show_fixed=not quiet)
+        summary(results)
+        if fix_out:
+            good = [r.answers for r in results if r.ok]
+            save_rows(str(fix_out), good, form)
+            console.print(f"[green]{len(good)} clean row(s) written to {fix_out}[/green]"
+                          + (f" ({bad} invalid row(s) left out)" if bad else ""))
+        if bad and not fix_out:
+            raise typer.Exit(1)
+
+
+def _rows_for(form: Form, data: Optional[str], random_: bool, n: int, use_profile: bool,
+              sets: Dict[str, str]) -> List[Dict[str, Any]]:
+    if data:
+        return load_rows(data)
+    if random_ or use_profile or sets:
+        return [{} for _ in range(n)]
+    raise ValueError("say where answers come from: --data FILE, --random, --profile or --set KEY=VALUE")
+
+
+@app.command()
+def submit(
+    form_ref: str = typer.Argument(..., metavar="FORM", help=FORM_HELP),
+    data: Optional[str] = typer.Option(None, "--data", "-d", help="Answers file, one response per row."),
+    random_: bool = typer.Option(False, "--random", "-r", help="Use random answers."),
+    n: int = typer.Option(1, "-n", help="With --random/--profile/--set: how many responses."),
+    sets: Optional[List[str]] = typer.Option(None, "--set", "-s", help="KEY=VALUE answer for every row (repeatable)."),
+    use_profile: bool = typer.Option(False, "--profile", help="Fill blanks from your saved profile."),
+    fill_random: bool = typer.Option(False, "--fill-random", help="Fill blanks in --data rows with random answers."),
+    weights: Optional[str] = typer.Option(None, "--weights", "-w", help="Weights YAML for random answers."),
+    seed: Optional[int] = typer.Option(None),
+    locale: Optional[str] = typer.Option(None, help="Faker locale, e.g. en_IN."),
+    skip_optional: float = typer.Option(0.25, help="Chance an optional question is left blank (random)."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Validate and preview, send nothing."),
+    delay: str = typer.Option("1-3", help="Seconds to wait between responses, e.g. 2 or 2-6."),
+    start_row: int = typer.Option(1, help="First row to send (1-based)."),
+    limit: Optional[int] = typer.Option(None, help="Send at most this many rows."),
+    resume: bool = typer.Option(False, "--resume", help="Skip rows a previous run already sent."),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Don't ask for confirmation."),
+    show_body_: bool = typer.Option(False, "--show-body", help="Print the raw POST body of the first response."),
+) -> None:
+    """Submit responses: from a file, random, your profile, or --set values."""
+    with errors():
+        form = get_form(form_ref)
+        pause = parse_delay(delay)
+        set_values = parse_sets(sets)
+        rows = _rows_for(form, data, random_, n, use_profile, set_values)
+        filler = make_filler(form, weights, seed, locale, skip_optional, fill_blanks=random_ or fill_random)
+        results = prepare(form, rows, filler=filler, use_profile=use_profile, sets=set_values)
+        results = results[max(start_row, 1) - 1:]
+        if limit is not None:
+            results = results[:limit]
+        if not results:
+            raise ValueError("no rows to send")
+
+        bad = sum(not r.ok for r in results)
+        if bad:
+            issues_table([r for r in results if not r.ok], show_fixed=False)
+            err.print(f"[yellow]{bad} invalid row(s) will be skipped[/yellow]")
+        first = next((r for r in results if r.ok), None)
+        if first is None:
+            raise ValueError("no valid rows to send")
+        show_answers(form, first)
+        if show_body_:
+            from .payload import build_body
+
+            show_body(build_body(form, first))
+
+        to_send = len(results) - bad
+        if not dry_run and not yes:
+            secs = f", {pause[0]:g}-{pause[1]:g}s apart" if to_send > 1 else ""
+            if not typer.confirm(f"Submit {to_send} response(s) to “{form.title}”{secs}?"):
+                raise typer.Exit(0)
+
+        log = None if dry_run else store.run_log_path(form, Path(data).stem if data else "generated")
+
+        def report(r, body) -> None:
+            mark = {"ok": "[green]✓[/green]", "dry-run": "[cyan]·[/cyan]", "skipped": "[dim]↷[/dim]"}.get(
+                r.status, "[red]✗[/red]")
+            console.print(f"{mark} row {r.index + 1}: {r.status}" + (f" — {r.message}" if r.message else ""))
+
+        out = run_submit(form, results, dry_run=dry_run, delay=pause, log_path=log, resume=resume, on_result=report)
+        sent = sum(r.status == "ok" for r in out)
+        failed = sum(r.status in ("failed", "invalid") for r in out)
+        if dry_run:
+            console.print(f"[cyan]dry run: {to_send} response(s) ready, nothing sent[/cyan]")
+        else:
+            console.print(f"[green]{sent} sent[/green], [red]{failed} failed/invalid[/red]" + (f"  ·  log: {log}" if log else ""))
+        if failed and not dry_run:
+            raise typer.Exit(1)
+
+
+@app.command()
+def links(
+    form_ref: str = typer.Argument(..., metavar="FORM", help=FORM_HELP),
+    data: Optional[str] = typer.Option(None, "--data", "-d", help="Answers file."),
+    random_: bool = typer.Option(False, "--random", "-r", help="Use random answers."),
+    n: int = typer.Option(1, "-n"),
+    sets: Optional[List[str]] = typer.Option(None, "--set", "-s", help="KEY=VALUE (repeatable)."),
+    use_profile: bool = typer.Option(False, "--profile"),
+    fill_random: bool = typer.Option(False, "--fill-random"),
+    seed: Optional[int] = typer.Option(None),
+    out: Optional[Path] = typer.Option(None, "-o", "--out", help="Write the links to a file."),
+) -> None:
+    """Make pre-filled form links: open one, check it, press Submit yourself."""
+    with errors():
+        form = get_form(form_ref)
+        set_values = parse_sets(sets)
+        rows = _rows_for(form, data, random_, n, use_profile, set_values)
+        filler = make_filler(form, None, seed, None, 0.25, fill_blanks=random_ or fill_random)
+        results = prepare(form, rows, filler=filler, use_profile=use_profile, sets=set_values)
+        if any(not r.ok for r in results):
+            issues_table([r for r in results if not r.ok], show_fixed=False)
+        urls = [prefill_link(form, r) for r in results if r.ok]
+        if out:
+            out.write_text("\n".join(urls) + "\n", encoding="utf-8")
+            console.print(f"[green]{len(urls)} link(s) written to {out}[/green]")
+        else:
+            for u in urls:
+                print(u)
+        multipage = len([p for p in form.pages if p.fields]) > 1
+        if multipage:
+            err.print("[dim]note: Google pre-fills every page, but the person still clicks Next through them[/dim]")
+
+
+# ---------------------------------------------------------------------------
+# profile
+# ---------------------------------------------------------------------------
+@profile_app.command("show")
+def profile_show() -> None:
+    """Show your saved profile."""
+    with errors():
+        prof = load_profile()
+        if not prof:
+            console.print(f"[dim]empty profile ({profile_path()}). Try: formpilot profile set name \"Your Name\"[/dim]")
+            return
+        from rich.table import Table
+
+        t = Table(title=str(profile_path()), title_justify="left")
+        t.add_column("key", style="green")
+        t.add_column("value")
+        for k, v in prof.items():
+            t.add_row(k, str(v))
+        console.print(t)
+
+
+@profile_app.command("set")
+def profile_set(key: str, value: str) -> None:
+    """Save a detail, e.g. `formpilot profile set email me@example.com`."""
+    with errors():
+        prof = load_profile()
+        prof[key] = value
+        console.print(f"[green]saved {key}[/green] to {save_profile(prof)}")
+
+
+@profile_app.command("unset")
+def profile_unset(key: str) -> None:
+    """Remove a detail."""
+    with errors():
+        prof = load_profile()
+        if prof.pop(key, None) is None:
+            raise ValueError(f"profile has no {key!r}")
+        save_profile(prof)
+        console.print(f"[green]removed {key}[/green]")
+
+
+@profile_app.command("match")
+def profile_match(form_ref: str = typer.Argument(..., metavar="FORM", help=FORM_HELP)) -> None:
+    """Show which questions of a form your profile would answer."""
+    with errors():
+        form = get_form(form_ref)
+        mapping = map_profile(form, load_profile())
+        if not mapping:
+            console.print("[yellow]no question matched your profile[/yellow]")
+            return
+        for key, val in mapping.items():
+            console.print(f"[green]{key}[/green] ({form.get_field(key).display_title}) ← {val}")
+        missing = [f.key for f in form.fillable if f.required and f.key not in mapping and f.type != QType.EMAIL]
+        if missing:
+            console.print(f"[dim]still needed for required questions: {', '.join(missing)}[/dim]")
+
+
+def main() -> None:
+    app()

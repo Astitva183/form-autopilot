@@ -49,8 +49,12 @@ def preset_weights(n: int, preset: str) -> List[float]:
 
 class RandomFiller:
     def __init__(self, form: Optional[Form] = None, weights: Optional[Dict[str, Any]] = None,
-                 skip_optional: float = 0.25, seed: Optional[int] = None, locale: Optional[str] = None):
+                 skip_optional: float = 0.25, seed: Optional[int] = None, locale: Optional[str] = None,
+                 fill_blanks: bool = True):
+        """fill_blanks=False: only answer cells that say {{random}}, leave blanks alone."""
         from faker import Faker
+
+        self.fill_blanks = fill_blanks
 
         self.rng = random.Random(seed)
         self.faker = Faker(locale) if locale else Faker()

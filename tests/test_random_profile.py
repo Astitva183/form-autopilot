@@ -55,3 +55,11 @@ def test_random_token_mixed_with_data(demo_all):
     assert res.ok and res.answers["name_your_fully_name"] == "Me"
     assert res.answers["where"] in demo_all.get_field("where").choices
     assert "long_paragraph" not in res.answers  # optional, skip_optional=1
+
+
+def test_random_token_without_filling_blanks(demo_all):
+    filler = RandomFiller(demo_all, seed=2, fill_blanks=False)
+    res = validate_rows(demo_all, [{"where": "{{random}}", "name_your_fully_name": "Me"}], filler=filler)[0]
+    assert res.answers["where"] in demo_all.get_field("where").choices
+    assert "hour" not in res.answers  # blank and not filled
+    assert any(i.key == "hour" and i.level == "error" for i in res.issues)

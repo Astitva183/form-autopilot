@@ -378,7 +378,8 @@ def validate_row(form: Form, row: Dict[str, Any], index: int = 0, *,
                 if f.required:
                     res.issues.append(Issue("error", f.key, f"required {f.type.label} can't be sent without signing in"))
                 continue
-            if raw == RANDOM or (_blank(raw) and filler is not None and filler.wants(f)):
+            fill_blank = filler is not None and getattr(filler, "fill_blanks", True)
+            if raw == RANDOM or (_blank(raw) and fill_blank and filler.wants(f)):
                 if filler is None:
                     res.issues.append(Issue("error", f.key, "{{random}} used but no random filler available"))
                     continue
