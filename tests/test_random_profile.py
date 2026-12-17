@@ -63,3 +63,19 @@ def test_random_token_without_filling_blanks(demo_all):
     assert res.answers["where"] in demo_all.get_field("where").choices
     assert "hour" not in res.answers  # blank and not filled
     assert any(i.key == "hour" and i.level == "error" for i in res.issues)
+
+
+def test_demo_form_example_is_valid():
+    from pathlib import Path
+
+    from formpilot.store import load_form_file
+
+    form = load_form_file(str(Path(__file__).parent.parent / "examples" / "demo-form.json"))
+    assert form.title == "Campus Café Feedback"
+    filler = RandomFiller(form, seed=11, skip_optional=0.0)
+    histories = set()
+    for row in random_rows(form, 40, filler):
+        res = validate_row(form, row)
+        assert res.ok, res.issues
+        histories.add(tuple(res.page_history))
+    assert (0, 1) in histories and (0, 2) in histories  # both branches get exercised

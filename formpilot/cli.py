@@ -412,7 +412,7 @@ def providers() -> None:
             found = "[green]via FORMPILOT_API_KEY[/green]"
         else:
             found = "[red]no[/red]"
-        t.add_row(name, url, model, env or "-", found)
+        t.add_row(name, url.split("://", 1)[-1], model, env or "-", found)
     console.print(t)
     files = [str(p) for p in envfile.default_paths() if p.is_file()]
     console.print(f"[dim].env files read: {', '.join(files) if files else 'none'}"

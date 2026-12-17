@@ -1,0 +1,397 @@
+{
+  "form_id": "e/DEMO-campus-cafe-feedback",
+  "url": "https://docs.google.com/forms/d/e/DEMO-campus-cafe-feedback/viewform",
+  "title": "Campus Café Feedback",
+  "description": "Quick survey about the campus café. Takes 1 minute.",
+  "pages": [
+    {
+      "index": 0,
+      "title": null,
+      "description": null,
+      "header_id": null,
+      "next_page": null,
+      "fields": [
+        {
+          "key": "email",
+          "entry_id": "emailAddress",
+          "title": "Email address",
+          "type": 1000,
+          "required": true,
+          "page": 0,
+          "description": null,
+          "row": null,
+          "options": [],
+          "multi": false,
+          "validation": null,
+          "scale_labels": null,
+          "date_has_time": false,
+          "date_has_year": true,
+          "time_is_duration": false,
+          "supported": true
+        },
+        {
+          "key": "your_name",
+          "entry_id": 1001,
+          "title": "Your name",
+          "type": 0,
+          "required": true,
+          "page": 0,
+          "description": null,
+          "row": null,
+          "options": [],
+          "multi": false,
+          "validation": null,
+          "scale_labels": null,
+          "date_has_time": false,
+          "date_has_year": true,
+          "time_is_duration": false,
+          "supported": true
+        },
+        {
+          "key": "year_of_study",
+          "entry_id": 1002,
+          "title": "Year of study",
+          "type": 3,
+          "required": true,
+          "page": 0,
+          "description": null,
+          "row": null,
+          "options": [
+            {
+              "value": "1st year",
+              "is_other": false,
+              "goto": null
+            },
+            {
+              "value": "2nd year",
+              "is_other": false,
+              "goto": null
+            },
+            {
+              "value": "3rd year",
+              "is_other": false,
+              "goto": null
+            },
+            {
+              "value": "4th year",
+              "is_other": false,
+              "goto": null
+            }
+          ],
+          "multi": false,
+          "validation": null,
+          "scale_labels": null,
+          "date_has_time": false,
+          "date_has_year": true,
+          "time_is_duration": false,
+          "supported": true
+        },
+        {
+          "key": "how_often_do_you_visit_the_cafe",
+          "entry_id": 1003,
+          "title": "How often do you visit the café?",
+          "type": 2,
+          "required": true,
+          "page": 0,
+          "description": null,
+          "row": null,
+          "options": [
+            {
+              "value": "Daily",
+              "is_other": false,
+              "goto": null
+            },
+            {
+              "value": "A few times a week",
+              "is_other": false,
+              "goto": null
+            },
+            {
+              "value": "Rarely",
+              "is_other": false,
+              "goto": null
+            },
+            {
+              "value": "Never",
+              "is_other": false,
+              "goto": 2
+            },
+            {
+              "value": "",
+              "is_other": true,
+              "goto": null
+            }
+          ],
+          "multi": false,
+          "validation": null,
+          "scale_labels": null,
+          "date_has_time": false,
+          "date_has_year": true,
+          "time_is_duration": false,
+          "supported": true
+        }
+      ],
+      "static_items": []
+    },
+    {
+      "index": 1,
+      "title": "Your last visit",
+      "description": "Tell us about the last time you came in.",
+      "header_id": 200,
+      "next_page": -1,
+      "fields": [
+        {
+          "key": "what_did_you_order",
+          "entry_id": 1004,
+          "title": "What did you order?",
+          "type": 4,
+          "required": true,
+          "page": 1,
+          "description": null,
+          "row": null,
+          "options": [
+            {
+              "value": "Coffee",
+              "is_other": false,
+              "goto": null
+            },
+            {
+              "value": "Tea",
+              "is_other": false,
+              "goto": null
+            },
+            {
+              "value": "Sandwich",
+              "is_other": false,
+              "goto": null
+            },
+            {
+              "value": "Pastry",
+              "is_other": false,
+              "goto": null
+            },
+            {
+              "value": "",
+              "is_other": true,
+              "goto": null
+            }
+          ],
+          "multi": true,
+          "validation": null,
+          "scale_labels": null,
+          "date_has_time": false,
+          "date_has_year": true,
+          "time_is_duration": false,
+          "supported": true
+        },
+        {
+          "key": "how_was_the_service",
+          "entry_id": 1005,
+          "title": "How was the service?",
+          "type": 5,
+          "required": true,
+          "page": 1,
+          "description": null,
+          "row": null,
+          "options": [
+            {
+              "value": "1",
+              "is_other": false,
+              "goto": null
+            },
+            {
+              "value": "2",
+              "is_other": false,
+              "goto": null
+            },
+            {
+              "value": "3",
+              "is_other": false,
+              "goto": null
+            },
+            {
+              "value": "4",
+              "is_other": false,
+              "goto": null
+            },
+            {
+              "value": "5",
+              "is_other": false,
+              "goto": null
+            }
+          ],
+          "multi": false,
+          "validation": null,
+          "scale_labels": [
+            "Poor",
+            "Excellent"
+          ],
+          "date_has_time": false,
+          "date_has_year": true,
+          "time_is_duration": false,
+          "supported": true
+        },
+        {
+          "key": "rate_us__food",
+          "entry_id": 1061,
+          "title": "Rate us",
+          "type": 7,
+          "required": false,
+          "page": 1,
+          "description": null,
+          "row": "Food",
+          "options": [
+            {
+              "value": "Bad",
+              "is_other": false,
+              "goto": null
+            },
+            {
+              "value": "OK",
+              "is_other": false,
+              "goto": null
+            },
+            {
+              "value": "Good",
+              "is_other": false,
+              "goto": null
+            }
+          ],
+          "multi": false,
+          "validation": null,
+          "scale_labels": null,
+          "date_has_time": false,
+          "date_has_year": true,
+          "time_is_duration": false,
+          "supported": true
+        },
+        {
+          "key": "rate_us__price",
+          "entry_id": 1062,
+          "title": "Rate us",
+          "type": 7,
+          "required": false,
+          "page": 1,
+          "description": null,
+          "row": "Price",
+          "options": [
+            {
+              "value": "Bad",
+              "is_other": false,
+              "goto": null
+            },
+            {
+              "value": "OK",
+              "is_other": false,
+              "goto": null
+            },
+            {
+              "value": "Good",
+              "is_other": false,
+              "goto": null
+            }
+          ],
+          "multi": false,
+          "validation": null,
+          "scale_labels": null,
+          "date_has_time": false,
+          "date_has_year": true,
+          "time_is_duration": false,
+          "supported": true
+        },
+        {
+          "key": "rate_us__speed",
+          "entry_id": 1063,
+          "title": "Rate us",
+          "type": 7,
+          "required": false,
+          "page": 1,
+          "description": null,
+          "row": "Speed",
+          "options": [
+            {
+              "value": "Bad",
+              "is_other": false,
+              "goto": null
+            },
+            {
+              "value": "OK",
+              "is_other": false,
+              "goto": null
+            },
+            {
+              "value": "Good",
+              "is_other": false,
+              "goto": null
+            }
+          ],
+          "multi": false,
+          "validation": null,
+          "scale_labels": null,
+          "date_has_time": false,
+          "date_has_year": true,
+          "time_is_duration": false,
+          "supported": true
+        },
+        {
+          "key": "how_much_did_you_spend",
+          "entry_id": 1007,
+          "title": "How much did you spend (₹)?",
+          "type": 0,
+          "required": false,
+          "page": 1,
+          "description": null,
+          "row": null,
+          "options": [],
+          "multi": false,
+          "validation": {
+            "kind": "number",
+            "op": "between",
+            "args": [
+              10,
+              1000
+            ],
+            "message": "Enter 10-1000"
+          },
+          "scale_labels": null,
+          "date_has_time": false,
+          "date_has_year": true,
+          "time_is_duration": false,
+          "supported": true
+        }
+      ],
+      "static_items": []
+    },
+    {
+      "index": 2,
+      "title": "Why not?",
+      "description": null,
+      "header_id": 300,
+      "next_page": null,
+      "fields": [
+        {
+          "key": "what_keeps_you_away",
+          "entry_id": 1008,
+          "title": "What keeps you away?",
+          "type": 1,
+          "required": false,
+          "page": 2,
+          "description": null,
+          "row": null,
+          "options": [],
+          "multi": false,
+          "validation": null,
+          "scale_labels": null,
+          "date_has_time": false,
+          "date_has_year": true,
+          "time_is_duration": false,
+          "supported": true
+        }
+      ],
+      "static_items": []
+    }
+  ],
+  "collect_email": 3,
+  "fbzx": null,
+  "fetched_at": "2026-12-17T12:00:00"
+}
