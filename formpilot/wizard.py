@@ -187,7 +187,23 @@ def _flow(form: Form, form_ref: str, action: str) -> None:
         summary(results)
 
 
+NO_CONSOLE_HELP = (
+    "The interactive wizard needs a real terminal (Windows Terminal, PowerShell, cmd, or a macOS/Linux terminal).\n"
+    "In Git Bash on Windows run `winpty formpilot`, or use the commands directly: `formpilot --help`."
+)
+
+
 def run_wizard() -> None:
+    try:
+        _run_wizard()
+    except Exception as e:  # prompt_toolkit raises this outside a real console (Git Bash, CI, pipes)
+        if type(e).__name__ != "NoConsoleScreenBufferError" and not isinstance(e, (OSError, EOFError)):
+            raise
+        err.print(f"[red]{NO_CONSOLE_HELP}[/red]")
+        raise SystemExit(1)
+
+
+def _run_wizard() -> None:
     console.print(Panel("Fill Google Forms from random, preloaded or AI-generated answers.\n"
                         "[dim]Ctrl-C to quit at any time.[/dim]", title="formpilot", border_style="cyan"))
     try:

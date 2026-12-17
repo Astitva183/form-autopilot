@@ -10,7 +10,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python: ["3.9", "3.13"]
+        python: ["3.10", "3.13"]
+        include:
+          - os: windows-latest   # 3.9 is end-of-life and gone from new Ubuntu images
+            python: "3.9"
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -25,6 +28,7 @@ jobs:
       - name: Unit tests
         run: python -m pytest -q
       - name: CLI smoke test (offline)
+        if: success() || failure()
         run: |
           python -c "import json; from pathlib import Path; from formpilot.parser import parse_form; from formpilot.store import save_form; save_form(parse_form(json.loads(Path('tests/fixtures/demo_all_types.json').read_text(encoding='utf-8'))), Path('schema.json'))"
           formpilot --version

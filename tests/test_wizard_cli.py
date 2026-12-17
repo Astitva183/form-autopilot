@@ -8,6 +8,32 @@ from formpilot.cli import app
 runner = CliRunner()
 
 
+class FakeQuestionary:
+    """Stands in for questionary: building real prompts needs a console."""
+
+    def __getattr__(self, name):
+        return lambda *a, **k: None
+
+
+FakeQuestionary = FakeQuestionary()
+
+
+def test_wizard_without_console_explains(monkeypatch):
+    class NoConsoleScreenBufferError(Exception):
+        pass
+
+    def boom():
+        raise NoConsoleScreenBufferError("Found xterm-256color")
+
+    monkeypatch.setattr(wizard, "_run_wizard", boom)
+    try:
+        wizard.run_wizard()
+    except SystemExit as e:
+        assert e.code == 1
+    else:
+        raise AssertionError("expected SystemExit")
+
+
 def _schema(tmp_path, demo_all):
     p = tmp_path / "form.json"
     store.save_form(demo_all, p)
@@ -26,6 +52,7 @@ def test_wizard_random_file_then_dry_run(tmp_path, demo_all, monkeypatch):
         wizard.QUIT,
     ])
     monkeypatch.setattr(wizard, "_ask", lambda q: next(answers))
+    monkeypatch.setattr(wizard, "questionary", FakeQuestionary)  # no real terminal needed (CI, Windows)
     wizard.run_wizard()
     assert len(json.load(open(out, encoding="utf-8"))["responses"]) == 3
     assert next(answers, None) is None  # every scripted answer was used
