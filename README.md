@@ -1,5 +1,246 @@
 # formpilot
 
-Inspect any public Google Form from the terminal and fill it with random, preloaded or AI-generated answers.
+Read any public Google Form from the terminal, see every question it asks, and fill it from:
 
-Work in progress. Full documentation comes with the CLI.
+- **random answers** that follow each question's type, options and validation rules, with optional weights,
+- **your own data file** (JSON, CSV, YAML) with placeholders like `{{today}}` and `{{faker:name}}`,
+- **an AI chat you already use**: formpilot writes the prompt, you paste it into ChatGPT, Claude or Gemini, and save the reply,
+- **any OpenAI-compatible API**: OpenAI, Gemini, Groq, OpenRouter, or a local Ollama,
+- **your saved profile** (name, email, phone…), matched to questions by their titles.
+
+Answers are checked against the form before anything is sent. You can preview with a dry run, or produce pre-filled links that a person reviews and submits.
+
+```
+formpilot                       # interactive wizard
+formpilot fetch URL             # what's in the form?
+formpilot submit URL --random --dry-run
+```
+
+---
+
+## Install
+
+Needs Python 3.9+.
+
+```bash
+git clone https://github.com/Astitva183/form-autopilot.git
+cd form-autopilot
+pip install -e .                # or: uv pip install -e .
+pip install pyperclip           # optional: --copy puts prompts on the clipboard
+```
+
+## Quick start
+
+```bash
+URL='https://docs.google.com/forms/d/e/<form-id>/viewform'   # the link you share with responders
+
+formpilot fetch "$URL"                                  # 1. see pages, questions, keys, options, rules
+formpilot template "$URL" -o answers.csv -n 5           # 2a. fill this in yourself…
+formpilot prompt "$URL" -n 30 --persona "first-year students" --copy   # 2b. …or let an AI chat do it
+formpilot generate "$URL" -n 30 -o answers.json         # 2c. …or random answers
+formpilot validate "$URL" answers.csv                   # 3. check it (auto-fixes small mistakes)
+formpilot submit "$URL" --data answers.csv --dry-run    # 4. preview…
+formpilot submit "$URL" --data answers.csv --delay 2-6  # …then send
+```
+
+Or run `formpilot` with no arguments and the wizard walks through all of it.
+
+## What `fetch` shows
+
+For each page: every question's **key** (used in data files), title, type, whether it's required, its options or answer format, validation rules (number ranges, length, email, URL, regex, checkbox counts), linear-scale labels, and **branching** ("Yes → page 3", "No → submit"). Static text, images and file uploads are listed too.
+
+```bash
+formpilot fetch URL --json form.json   # save the schema; any command accepts form.json instead of a URL (works offline)
+formpilot fetch URL --md form.md       # Markdown table, handy to paste into an AI chat or docs
+```
+
+Every fetch is cached in `./.formpilot/forms/`. When the form has changed since the last fetch (a question added, options edited, a question became required), formpilot says what changed. That matters for scheduled jobs.
+
+## Commands
+
+| command | what it does |
+|---|---|
+| `fetch FORM` | Show the form's structure. `--json`, `--md` save it. |
+| `template FORM -o FILE` | Write a file with one column per question. `-n` sets the row count; `--example` fills the rows with sample answers. |
+| `prompt FORM` | Print a prompt for any AI chat. Options: `-n`, `--persona`, `--instructions`, `--copy`, `-o`. |
+| `generate FORM` | Write a validated data file. `--mode random` (default) or `--mode ai`. |
+| `validate FORM DATA` | Explain every problem row by row. `--fix out.json` writes only the clean, valid rows. Exits 1 when any row is invalid. |
+| `submit FORM` | Send responses from `--data FILE`, `--random -n N`, `--profile` or `--set key=value`. |
+| `links FORM` | Print pre-filled links, one per response, instead of submitting. |
+| `profile show / set / unset / match FORM` | Manage saved personal details. |
+
+`FORM` is a responder link (`…/viewform`, `…/formResponse`, `forms.gle/…`) or a schema file from `fetch --json`.
+
+### `submit` options
+
+| option | |
+|---|---|
+| `--data FILE` | One response per row (JSON, JSONL, YAML, CSV, TSV). |
+| `--random -n N` | N random responses. Options: `--weights`, `--seed`, `--locale en_IN`, `--skip-optional 0.3`. |
+| `--profile` | Fill blank answers from your profile. |
+| `--fill-random` | Fill blank answers in `--data` rows with random ones. |
+| `--set key=value` | The same answer in every row (repeatable). For checkboxes: `--set "place=Cafe; Home"`. |
+| `--dry-run` | Validate and preview, send nothing. `--show-body` prints the exact POST body. |
+| `--delay 2-6` | Random pause between responses, in seconds (default `1-3`). |
+| `--start-row`, `--limit` | Send only part of the file. |
+| `--resume` | Skip rows a previous run already sent (from the run log). |
+| `--yes` | Skip the confirmation (for cron). |
+
+Each live run appends to a CSV log in `./.formpilot/runs/` (row, time, status, HTTP code, Google's confirmation message).
+
+## Data files
+
+A file holds a list of responses. Column names can be any of:
+
+- the **key** from `fetch` (`full_name`, `rate_us__speed` for a grid row)
+- the **question title** (`Full name`), case and punctuation ignored, near misses accepted
+- the **entry id** (`entry.2112281434` or `2112281434`)
+
+Columns starting with `_` are notes and are ignored.
+
+| question type | value |
+|---|---|
+| short answer, paragraph | text |
+| multiple choice, dropdown, linear scale, rating, grid row | option text (`"new york"` is fixed to `"New York"`, `4.0` to `"4"`) |
+| checkboxes, checkbox grid row | JSON list, or `"A; B"` in CSV |
+| an "Other" option | any text that isn't one of the options |
+| date | `2026-12-17`, `17/12/2026`, plus ` 14:30` if the question asks for a time |
+| time / duration | `14:30`, `2:30 pm` / `1:05:00` |
+
+```json
+{"responses": [
+  {"email": "ann@example.com", "Full name": "Ann Lee", "city": "Paris", "date": "{{today}}", "hobbies": ["Chess", "Running"]},
+  {"email": "{{faker:email}}", "Full name": "{{faker:name}}", "city": "{{random}}", "date": "2026-12-01", "hobbies": "Chess; Origami"}
+]}
+```
+
+See [`examples/`](examples/) for JSON, CSV, a weights file, a daily-report file and a profile.
+
+### Placeholders
+
+Rendered separately for each response:
+
+| placeholder | becomes |
+|---|---|
+| `{{today}}`, `{{yesterday}}`, `{{tomorrow}}` | `2026-12-17`, or a custom format: `{{today:%d/%m/%Y}}` |
+| `{{now}}` | `14:05`, or a custom format: `{{now:%H:%M:%S}}` |
+| `{{rand:1-10}}` | a random whole number in the range |
+| `{{choice:A\|B\|C}}` | one of the listed values |
+| `{{faker:name}}` | any [Faker](https://faker.readthedocs.io/) provider: `email`, `city`, `phone_number`, `company`… |
+| `{{profile:email}}` | a value from your profile |
+| `{{n}}`, `{{uuid}}` | the response number, a random id |
+| `{{random}}` | the whole cell: let the random generator pick a valid answer for this question |
+
+## Random answers
+
+The generator reads each question's title. A "Phone" question gets a phone number, "City" a city, "Age" a plausible age, "College" a college name, "Feedback" a sentence. It respects validation rules: numbers stay in range, text stays within the character limit, email and URL rules get real-looking values, and checkbox counts are obeyed. It follows branching, so each response only answers the pages it would actually reach.
+
+Bias the answers with a weights file:
+
+```yaml
+_skip_optional: 0.3          # chance an optional question is left empty
+_scales: positive            # all scales/ratings/grids: positive | negative | neutral | extreme | uniform
+how_did_you_hear: {Instagram: 5, Friend: 3, Poster: 1}
+satisfaction: extreme
+languages: {Python: 4, Go: 1, _other: 1}   # _other: sometimes type an "Other" answer
+city: [Delhi, Pune, Mumbai]                # text question: pick from a list
+nickname: {_skip: 0.8}
+```
+
+```bash
+formpilot generate URL -n 100 --weights weights.yaml --locale en_IN --seed 42 -o demo.csv
+```
+
+## AI-generated answers
+
+### With no API key (copy and paste)
+
+```bash
+formpilot prompt URL -n 25 --persona "parents of primary-school kids in Bengaluru" \
+  --instructions "Mention commute problems in about a third of the comments." --copy
+```
+
+The prompt lists every question with its key, options, rules and branching, and asks for strict JSON. Paste it into any chat, save the reply as `responses.json` (formpilot can read JSON even when it's wrapped in prose or code fences), then:
+
+```bash
+formpilot validate URL responses.json --fix clean.json
+formpilot submit URL --data clean.json --dry-run
+```
+
+### With an API
+
+Any server that speaks the OpenAI `/chat/completions` format works.
+
+```bash
+export GROQ_API_KEY=...            # or OPENAI_API_KEY / GEMINI_API_KEY / OPENROUTER_API_KEY / FORMPILOT_API_KEY
+formpilot generate URL --mode ai --provider groq -n 50 --persona "gym members" -o ai.json
+
+formpilot generate URL --mode ai --provider ollama --model llama3.1 -n 20          # local, no key
+formpilot generate URL --mode ai --base-url http://localhost:1234/v1 --model qwen2.5 # LM Studio, vLLM, ...
+```
+
+| provider | base URL | key variable |
+|---|---|---|
+| `openai` | api.openai.com/v1 | `OPENAI_API_KEY` |
+| `gemini` | generativelanguage.googleapis.com/v1beta/openai | `GEMINI_API_KEY` |
+| `groq` | api.groq.com/openai/v1 | `GROQ_API_KEY` |
+| `openrouter` | openrouter.ai/api/v1 | `OPENROUTER_API_KEY` |
+| `ollama` | localhost:11434/v1 | none |
+
+Model defaults are only suggestions and providers retire models often. Pass `--model` or set `FORMPILOT_MODEL`. formpilot asks in batches (`--batch-size`), validates every row, drops invalid rows and duplicates, and asks again until it has `-n` good responses.
+
+## Your profile
+
+```bash
+formpilot profile set name "Asha Rao"
+formpilot profile set email asha@example.com
+formpilot profile set roll_no EIT21CS042
+formpilot profile match URL                    # which questions would be filled?
+formpilot submit URL --profile --set "Which workshop?=Robotics"
+```
+
+Well-known keys (`name`, `email`, `phone`, `college`, `roll_no`, `city`, `company`, `linkedin`…) match the usual ways of asking ("Your full name", "Mobile number", "Enrollment no."). Any other key matches questions whose title contains it. The profile lives in `~/.formpilot/profile.yaml`; `FORMPILOT_PROFILE` points to another file.
+
+## Recurring reports (cron)
+
+```bash
+# examples/daily-report.yaml uses {{today}}, {{now}}, {{profile:...}}
+0 9 * * 1-5  cd ~/reports && formpilot submit "$URL" --data daily-report.yaml --yes >> report.log 2>&1
+```
+
+If the form owner edits the form, the next run warns you that it changed and `validate` explains what no longer fits.
+
+## How it works
+
+A Google Form page embeds its full structure as `FB_PUBLIC_LOAD_DATA_`: every page, question, option, rule and branch. formpilot parses that (`parser.py`) into pages and fields. It walks the branching for each response to work out the pages visited (`pageHistory`), then POSTs the answers to `…/formResponse` the way the browser does (`entry.<id>`, `entry.<id>_year/_month/_day`, `__other_option__`, `emailAddress`, `fbzx`).
+
+```
+formpilot/
+  fetcher.py    download the form page, detect sign-in / closed forms
+  parser.py     FB_PUBLIC_LOAD_DATA_ -> Form / Page / Field (schema.py)
+  validator.py  resolve columns, normalise + check values, walk branching
+  payload.py    POST body and pre-filled links
+  submitter.py  send with delays, retries, log, resume
+  gen/          random_gen.py, ai_prompt.py, ai_api.py
+  cli.py, wizard.py, display.py, store.py, profile.py, templating.py, data_io.py
+```
+
+Run the tests with `pip install -e '.[dev]' && pytest`.
+
+## Limits
+
+- Only forms that accept **anonymous** responses. Forms that require sign-in, limit people to one response, collect verified emails, or are restricted to an organisation can't be submitted over plain HTTP, and formpilot tells you so.
+- **File upload** questions need sign-in, so they are skipped.
+- Google can change the page format at any time. If parsing breaks, open an issue with the form link.
+
+## Use it responsibly
+
+formpilot is meant for testing forms you own or are allowed to test, generating demo or sample data, and automating your own routine submissions. Don't use it to stuff ballots, skew someone else's survey, or spam a form. It deliberately has no proxy rotation, CAPTCHA solving, or quiz-answer features. Keep the default delays and the dry run.
+
+## Credits
+
+Ideas for reading `FB_PUBLIC_LOAD_DATA_`, page history and branching came from [tienthanh214/googleform-autofill-and-submit](https://github.com/tienthanh214/googleform-autofill-and-submit) (MIT). Feature ideas came from looking at other form fillers: weighted answers, CSV bulk rows, profiles and pre-filled links.
+
+## License
+
+MIT

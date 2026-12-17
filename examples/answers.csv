@@ -1,0 +1,4 @@
+email,Name - your fully name;,where,date,hour,place,your_choice,linear_scale
+ann@example.com,Ann Lee,Paris,2026-12-17,9h,Cafe; Garden,Okay,4
+bo@example.com,Bo Chen,New York,17/12/2026,10h,Home,I don't know,{{rand:3-5}}
+{{faker:email}},{{faker:name}},{{random}},{{today}},{{random}},{{random}},Okay,

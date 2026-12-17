@@ -1,0 +1,9 @@
+# Copy to ~/.formpilot/profile.yaml (or use `formpilot profile set KEY VALUE`).
+# Well-known keys match common question titles ("Your full name", "Mobile number", "Roll no." ...).
+# Any other key matches questions whose title contains it.
+name: Asha Rao
+email: asha@example.com
+phone: "9876543210"
+college: Example Institute of Technology
+roll_no: EIT21CS042
+city: Pune

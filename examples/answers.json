@@ -1,0 +1,24 @@
+{
+  "_note": "Answers for the demo form https://docs.google.com/forms/d/e/1FAIpQLSdwcwvrOeBG200L0tCSUHc1MLebycACWIi3qw0UBK31GE26Yg/viewform. Keys may be field keys, question titles or entry ids.",
+  "responses": [
+    {
+      "email": "ann@example.com",
+      "name_your_fully_name": "Ann Lee",
+      "Where": "Paris",
+      "date": "{{today}}",
+      "hour": "9h",
+      "place": ["Cafe", "Garden"],
+      "your_choice": "Okay",
+      "linear_scale": 4
+    },
+    {
+      "email": "{{faker:email}}",
+      "name_your_fully_name": "{{faker:name}}",
+      "Where": "{{random}}",
+      "date": "2026-12-01",
+      "hour": "{{choice:8h|9h|10h}}",
+      "place": "Home; Rooftop bar",
+      "your_choice": "I don't know"
+    }
+  ]
+}

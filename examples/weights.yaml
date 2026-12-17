@@ -1,0 +1,18 @@
+# Bias for random answers: formpilot generate FORM --weights examples/weights.yaml
+# Keys are field keys (see `formpilot fetch`) or question titles.
+
+_skip_optional: 0.3        # chance an optional question is left empty
+_scales: positive          # every linear scale / rating / grid: positive | negative | neutral | extreme | uniform
+
+where:                     # relative weights per option (unlisted options get 0)
+  Paris: 5
+  New York: 3
+  Sài Gòn: 2
+
+place: {Cafe: 4, Garden: 2, Home: 1, _other: 1}   # _other: sometimes type an "Other" answer
+
+linear_scale: extreme      # a preset just for this question
+
+name_your_fully_name: [Ann Lee, Bo Chen, Chi Nguyen]   # text: pick from a list
+
+long_paragraph: {_skip: 0.9}   # mostly leave this one empty

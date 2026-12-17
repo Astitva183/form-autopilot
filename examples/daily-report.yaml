@@ -1,0 +1,11 @@
+# A recurring report filled the same way every day, e.g. from cron:
+#   0 9 * * 1-5  cd ~/reports && formpilot submit FORM_URL --data daily-report.yaml --yes >> report.log 2>&1
+# Placeholders are rendered at submit time.
+responses:
+  - email: "{{profile:email}}"
+    name_your_fully_name: "{{profile:name}}"
+    where: Sài Gòn
+    date: "{{today}}"
+    hour: "{{now:%-H}}h"
+    place: [Cafe]
+    your_choice: Okay
