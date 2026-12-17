@@ -1,0 +1,43 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.9", "3.13"]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: python -m pip install -e ".[dev]"
+      - name: Unit tests
+        run: python -m pytest -q
+      - name: CLI smoke test (offline)
+        run: |
+          python -c "import json; from pathlib import Path; from formpilot.parser import parse_form; from formpilot.store import save_form; save_form(parse_form(json.loads(Path('tests/fixtures/demo_all_types.json').read_text(encoding='utf-8'))), Path('schema.json'))"
+          formpilot --version
+          formpilot fetch schema.json
+          formpilot prompt schema.json -n 3 > prompt.txt   # redirected output with non-English text
+          grep -q "Bể bơi" prompt.txt
+          formpilot generate schema.json -n 5 -o r.csv --seed 1
+          formpilot validate schema.json r.csv
+          formpilot submit schema.json --data r.csv --dry-run
+          formpilot submit schema.json --data examples/daily-report.yaml --dry-run
+          python -m formpilot links schema.json --random -n 1
+        env:
+          FORMPILOT_PROFILE: examples/profile.yaml
+      - name: Live fetch of a public demo form (informational)
+        continue-on-error: true
+        run: formpilot fetch "https://docs.google.com/forms/d/e/1FAIpQLSdwcwvrOeBG200L0tCSUHc1MLebycACWIi3qw0UBK31GE26Yg/viewform"
