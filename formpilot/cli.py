@@ -8,7 +8,7 @@ from typing import Any, Dict, Iterator, List, Optional
 
 import typer
 
-from . import __version__, store
+from . import __version__, envfile, store
 from .data_io import DataError, load_rows, save_rows
 from .display import console, err, form_markdown, form_overview, issues_table, show_answers, show_body
 from .fetcher import FormError
@@ -115,6 +115,7 @@ def _root(ctx: typer.Context,
     if version:
         console.print(f"formpilot {__version__}")
         raise typer.Exit()
+    envfile.load()  # ./.env, then ~/.formpilot/.env; real environment variables win
     if ctx.invoked_subcommand is None:
         from .wizard import run_wizard
 
@@ -389,6 +390,33 @@ def links(
         multipage = len([p for p in form.pages if p.fields]) > 1
         if multipage:
             err.print("[dim]note: Google pre-fills every page, but the person still clicks Next through them[/dim]")
+
+
+@app.command()
+def providers() -> None:
+    """List the built-in AI providers and whether an API key was found for each."""
+    import os
+
+    from rich.table import Table
+
+    t = Table(title="AI providers (use with: generate --mode ai --provider NAME)", title_justify="left")
+    for col in ("provider", "base URL", "default model", "key variable", "key found"):
+        t.add_column(col)
+    shared = os.environ.get("FORMPILOT_API_KEY")
+    for name, (url, model, env) in PROVIDERS.items():
+        if env is None:
+            found = "[dim]not needed[/dim]"
+        elif os.environ.get(env):
+            found = "[green]yes[/green]"
+        elif shared:
+            found = "[green]via FORMPILOT_API_KEY[/green]"
+        else:
+            found = "[red]no[/red]"
+        t.add_row(name, url, model, env or "-", found)
+    console.print(t)
+    files = [str(p) for p in envfile.default_paths() if p.is_file()]
+    console.print(f"[dim].env files read: {', '.join(files) if files else 'none'}"
+                  f"  ·  override the model with --model or FORMPILOT_MODEL[/dim]")
 
 
 # ---------------------------------------------------------------------------

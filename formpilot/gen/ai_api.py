@@ -1,5 +1,5 @@
 """Generate responses through any OpenAI-compatible chat completions API:
-OpenAI, Gemini (OpenAI endpoint), Groq, OpenRouter, Ollama, LM Studio, vLLM...
+OpenAI, Gemini (OpenAI endpoint), Groq, OpenRouter, DeepSeek, Ollama, LM Studio, vLLM...
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ PROVIDERS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash", "GEMINI_API_KEY"),
     "groq": ("https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", "GROQ_API_KEY"),
     "openrouter": ("https://openrouter.ai/api/v1", "openai/gpt-4.1-mini", "OPENROUTER_API_KEY"),
+    "deepseek": ("https://api.deepseek.com", "deepseek-chat", "DEEPSEEK_API_KEY"),
     "ollama": ("http://localhost:11434/v1", "llama3.1", None),
 }
 

@@ -5,7 +5,7 @@ Read any public Google Form from the terminal, see every question it asks, and f
 - **random answers** that follow each question's type, options and validation rules, with optional weights,
 - **your own data file** (JSON, CSV, YAML) with placeholders like `{{today}}` and `{{faker:name}}`,
 - **an AI chat you already use**: formpilot writes the prompt, you paste it into ChatGPT, Claude or Gemini, and save the reply,
-- **any OpenAI-compatible API**: OpenAI, Gemini, Groq, OpenRouter, or a local Ollama,
+- **any OpenAI-compatible API**: OpenAI, Gemini, Groq, OpenRouter, DeepSeek, or a local Ollama,
 - **your saved profile** (name, email, phone…), matched to questions by their titles.
 
 Answers are checked against the form before anything is sent. You can preview with a dry run, or produce pre-filled links that a person reviews and submits.
@@ -89,6 +89,7 @@ Every fetch is cached in `./.formpilot/forms/`. When the form has changed since 
 | `submit FORM` | Send responses from `--data FILE`, `--random -n N`, `--profile` or `--set key=value`. |
 | `links FORM` | Print pre-filled links, one per response, instead of submitting. |
 | `profile show / set / unset / match FORM` | Manage saved personal details. |
+| `providers` | List the AI providers and whether an API key was found for each. |
 
 `FORM` is a responder link (`…/viewform`, `…/formResponse`, `forms.gle/…`) or a schema file from `fetch --json`.
 
@@ -193,8 +194,8 @@ formpilot submit URL --data clean.json --dry-run
 Any server that speaks the OpenAI `/chat/completions` format works.
 
 ```bash
-export GROQ_API_KEY=...            # or OPENAI_API_KEY / GEMINI_API_KEY / OPENROUTER_API_KEY / FORMPILOT_API_KEY
 formpilot generate URL --mode ai --provider groq -n 50 --persona "gym members" -o ai.json
+formpilot generate URL --mode ai --provider deepseek -n 50 -o ai.json
 
 formpilot generate URL --mode ai --provider ollama --model llama3.1 -n 20          # local, no key
 formpilot generate URL --mode ai --base-url http://localhost:1234/v1 --model qwen2.5 # LM Studio, vLLM, ...
@@ -206,7 +207,23 @@ formpilot generate URL --mode ai --base-url http://localhost:1234/v1 --model qwe
 | `gemini` | generativelanguage.googleapis.com/v1beta/openai | `GEMINI_API_KEY` |
 | `groq` | api.groq.com/openai/v1 | `GROQ_API_KEY` |
 | `openrouter` | openrouter.ai/api/v1 | `OPENROUTER_API_KEY` |
+| `deepseek` | api.deepseek.com | `DEEPSEEK_API_KEY` |
 | `ollama` | localhost:11434/v1 | none |
+
+#### API keys: put them in a `.env` file
+
+formpilot reads `./.env` (the folder you run it from) and `~/.formpilot/.env` (your personal defaults, for every folder) on every run, so you don't have to `export` keys in each new terminal:
+
+```ini
+# ~/.formpilot/.env   (on Windows: C:\Users\<you>\.formpilot\.env)
+GEMINI_API_KEY=...
+DEEPSEEK_API_KEY=...
+GROQ_API_KEY=...
+FORMPILOT_PROVIDER=deepseek      # optional: default for --provider
+FORMPILOT_MODEL=deepseek-chat    # optional: default for --model
+```
+
+Variables already set in your shell win over `./.env`, which wins over `~/.formpilot/.env`. `formpilot providers` shows which keys were found. Keep `.env` out of git (it's in this repo's `.gitignore`).
 
 Model defaults are only suggestions and providers retire models often. Pass `--model` or set `FORMPILOT_MODEL`. formpilot asks in batches (`--batch-size`), validates every row, drops invalid rows and duplicates, and asks again until it has `-n` good responses.
 
