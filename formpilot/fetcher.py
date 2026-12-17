@@ -25,6 +25,10 @@ class LoginRequired(FormError):
     pass
 
 
+class NetworkError(FormError):
+    pass
+
+
 def form_id_from_url(url: str) -> Optional[str]:
     m = _ID_RE.search(url)
     return m.group(1) if m else None
@@ -68,7 +72,7 @@ def fetch_raw(url: str, http: Optional[httpx.Client] = None) -> Tuple[Any, Optio
     try:
         resp = http.get(view_url(url))
     except httpx.HTTPError as e:
-        raise FormError(f"network error: {e}") from e
+        raise NetworkError(f"network error: {e}") from e
     finally:
         if own:
             http.close()

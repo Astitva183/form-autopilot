@@ -1,0 +1,99 @@
+"""Local cache of form schemas and submission logs (``./.formpilot/``)."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+from typing import List, Optional, Tuple
+
+from .fetcher import NetworkError
+from .schema import Form
+
+
+def home() -> Path:
+    return Path(os.environ.get("FORMPILOT_HOME", ".formpilot"))
+
+
+def _safe(form_id: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]", "_", form_id.replace("e/", ""))[-24:] or "form"
+
+
+def cache_path(form_id: str) -> Path:
+    return home() / "forms" / f"{_safe(form_id)}.json"
+
+
+def save_form(form: Form, path: Optional[Path] = None) -> Path:
+    p = path or cache_path(form.form_id)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(form.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")
+    return p
+
+
+def load_form_file(path: str) -> Form:
+    return Form.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
+
+
+def load_cached(form_id: str) -> Optional[Form]:
+    p = cache_path(form_id)
+    return load_form_file(str(p)) if p.exists() else None
+
+
+def run_log_path(form: Form, label: str) -> Path:
+    label = re.sub(r"[^A-Za-z0-9_.-]", "_", label) or "run"
+    return home() / "runs" / f"{_safe(form.form_id)}-{label}.csv"
+
+
+def diff_forms(old: Form, new: Form) -> List[str]:
+    """Human-readable list of changes between two versions of a form."""
+    changes: List[str] = []
+    if old.title != new.title:
+        changes.append(f"title: {old.title!r} -> {new.title!r}")
+    if len(old.pages) != len(new.pages):
+        changes.append(f"pages: {len(old.pages)} -> {len(new.pages)}")
+    o = {f.param: f for f in old.fields}
+    n = {f.param: f for f in new.fields}
+    for p in n.keys() - o.keys():
+        changes.append(f"added: {n[p].display_title} ({n[p].type.label}, key {n[p].key})")
+    for p in o.keys() - n.keys():
+        changes.append(f"removed: {o[p].display_title} (key {o[p].key})")
+    for p in o.keys() & n.keys():
+        a, b = o[p], n[p]
+        if a.display_title != b.display_title:
+            changes.append(f"renamed: {a.display_title!r} -> {b.display_title!r}")
+        if a.type != b.type:
+            changes.append(f"{b.display_title}: type {a.type.label} -> {b.type.label}")
+        if a.required != b.required:
+            changes.append(f"{b.display_title}: {'now required' if b.required else 'no longer required'}")
+        if a.choices != b.choices:
+            gone = [c for c in a.choices if c not in b.choices]
+            new_ = [c for c in b.choices if c not in a.choices]
+            bits = ([f"-{gone}"] if gone else []) + ([f"+{new_}"] if new_ else []) or ["reordered"]
+            changes.append(f"{b.display_title}: options {' '.join(bits)}")
+    return changes
+
+
+def load_form(ref: str, *, use_cache_on_error: bool = True) -> Tuple[Form, Optional[List[str]], str]:
+    """Load a form from a URL (live) or a saved schema JSON file.
+
+    Returns (form, changes since the cached copy or None, source) where source
+    is "file", "live" or "cache".
+    """
+    from .fetcher import form_id_from_url
+    from .parser import fetch_form
+
+    if not ref.startswith("http") and Path(ref).is_file():
+        return load_form_file(ref), None, "file"
+    try:
+        form = fetch_form(ref)
+    except NetworkError:
+        fid = form_id_from_url(ref)
+        cached = load_cached(fid) if (fid and use_cache_on_error) else None
+        if cached is None:
+            raise
+        return cached, None, "cache"
+    old = load_cached(form.form_id)
+    changes = diff_forms(old, form) if old else None
+    save_form(form)
+    return form, changes, "live"
