@@ -1,0 +1,285 @@
+"""Random answers that respect each question's type, options and validation.
+
+Text answers are guessed from the question title (a "Phone" question gets a
+phone number, "City" a city, ...). Choice answers can be biased with a
+weights file::
+
+    # weights.yaml
+    _skip_optional: 0.3          # chance to leave an optional question empty
+    _scales: positive            # bias for every scale / rating / grid
+    how_did_you_hear:            # key or question title
+      Instagram: 5
+      Friend: 3
+      Other: 0
+    satisfaction: positive       # positive | negative | neutral | extreme | uniform
+    languages: {Python: 4, Go: 1, _other: 1}   # _other lets it type an "Other" answer
+    city: [Delhi, Pune, Mumbai]  # text question: pick from a list
+    nickname: {_skip: 0.8}
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import random
+import re
+import string
+from typing import Any, Callable, Dict, List, Optional, Sequence
+
+from ..keys import normalize_label
+from ..schema import Field, Form, QType
+from ..validator import Resolver, check_validation, match_option
+
+PRESETS = ("positive", "negative", "neutral", "extreme", "uniform")
+
+
+def preset_weights(n: int, preset: str) -> List[float]:
+    if n <= 1 or preset == "uniform":
+        return [1.0] * n
+    pos = [i / (n - 1) for i in range(n)]  # 0 .. 1 from first to last option
+    if preset == "positive":
+        return [0.2 + 3 * p ** 2 for p in pos]
+    if preset == "negative":
+        return [0.2 + 3 * (1 - p) ** 2 for p in pos]
+    if preset == "neutral":
+        return [0.2 + 3 * (1 - abs(p - 0.5) * 2) ** 2 for p in pos]
+    if preset == "extreme":
+        return [0.2 + 3 * (abs(p - 0.5) * 2) ** 2 for p in pos]
+    raise ValueError(f"unknown preset {preset!r}; use one of {', '.join(PRESETS)}")
+
+
+class RandomFiller:
+    def __init__(self, form: Optional[Form] = None, weights: Optional[Dict[str, Any]] = None,
+                 skip_optional: float = 0.25, seed: Optional[int] = None, locale: Optional[str] = None):
+        from faker import Faker
+
+        self.rng = random.Random(seed)
+        self.faker = Faker(locale) if locale else Faker()
+        if seed is not None:
+            self.faker.seed_instance(seed)
+        weights = dict(weights or {})
+        self.skip_optional = float(weights.pop("_skip_optional", skip_optional))
+        self.scale_preset = weights.pop("_scales", None)
+        self.weights: Dict[str, Any] = {}
+        resolver = Resolver(form) if form else None
+        for k, v in weights.items():
+            key = resolver.resolve(k) if resolver else k
+            if resolver and key is None:
+                raise ValueError(f"weights: no question matches {k!r}")
+            self.weights[key or k] = v
+
+    # -- filler protocol ----------------------------------------------------
+    def wants(self, f: Field) -> bool:
+        if f.required:
+            return True
+        spec = self.weights.get(f.key)
+        skip = spec.get("_skip", self.skip_optional) if isinstance(spec, dict) else self.skip_optional
+        return self.rng.random() >= float(skip)
+
+    def value(self, f: Field) -> Any:
+        spec = self.weights.get(f.key)
+        if f.type == QType.EMAIL:
+            return self.faker.email()
+        if f.multi:
+            return self._multi(f, spec)
+        if f.is_choice:
+            return self._single(f, spec)
+        if f.type == QType.DATE:
+            return self._date(f)
+        if f.type == QType.TIME:
+            return self._time(f)
+        if f.type in (QType.SHORT, QType.PARAGRAPH):
+            if isinstance(spec, list) and spec:
+                return str(self.rng.choice(spec))
+            return self._text(f)
+        return None
+
+    # -- choices ------------------------------------------------------------
+    def _option_weights(self, f: Field, spec: Any) -> List[float]:
+        choices = f.choices
+        if isinstance(spec, str):
+            return preset_weights(len(choices), spec)
+        if isinstance(spec, dict):
+            w = [0.0 if spec else 1.0] * len(choices)
+            unknown = []
+            for name, weight in spec.items():
+                if str(name).startswith("_"):
+                    continue
+                opt, _ = match_option(f, str(name))
+                if opt is None:
+                    if str(name).lower() == "other" and f.has_other:
+                        continue
+                    unknown.append(name)
+                    continue
+                w[choices.index(opt)] = float(weight)
+            if unknown:
+                raise ValueError(f"weights for {f.key}: {unknown} not in options {choices}")
+            if not any(w):  # only _skip etc. given
+                w = [1.0] * len(choices)
+            return w
+        if self.scale_preset and f.type in (QType.LINEAR_SCALE, QType.RATING, QType.GRID):
+            return preset_weights(len(choices), self.scale_preset)
+        return [1.0] * len(choices)
+
+    def _other_weight(self, f: Field, spec: Any) -> float:
+        if not f.has_other or not isinstance(spec, dict):
+            return 0.0
+        for name in ("_other", "Other", "other"):
+            if name in spec:
+                return float(spec[name])
+        return 0.0
+
+    def _other_text(self) -> str:
+        return self.faker.word().capitalize()
+
+    def _single(self, f: Field, spec: Any) -> Any:
+        choices = f.choices
+        w = self._option_weights(f, spec)
+        ow = self._other_weight(f, spec)
+        if not choices or (ow and self.rng.random() < ow / (ow + sum(w))):
+            return self._other_text()
+        return self.rng.choices(choices, weights=w, k=1)[0]
+
+    def _multi(self, f: Field, spec: Any) -> List[str]:
+        choices = f.choices
+        w = self._option_weights(f, spec)
+        lo, hi = 1, max(1, len(choices))
+        v = f.validation
+        if v and v.kind == "checkbox" and v.args:
+            n = int(v.args[0])
+            lo, hi = {"at_least": (n, max(n, hi)), "at_most": (1, n), "exactly": (n, n)}.get(v.op, (lo, hi))
+        k = self.rng.randint(lo, min(hi, len(choices))) if choices else 0
+        picked = self._weighted_sample(choices, w, k)
+        if self._other_weight(f, spec) and self.rng.random() < 0.3:
+            picked.append(self._other_text())
+        return [c for c in choices if c in picked] + [p for p in picked if p not in choices]
+
+    def _weighted_sample(self, items: Sequence[str], weights: Sequence[float], k: int) -> List[str]:
+        pool = [(i, w) for i, w in zip(items, weights) if w > 0] or list(zip(items, [1.0] * len(items)))
+        out = []
+        for _ in range(min(k, len(pool))):
+            pick = self.rng.choices(range(len(pool)), weights=[w for _, w in pool], k=1)[0]
+            out.append(pool.pop(pick)[0])
+        return out
+
+    # -- dates & times --------------------------------------------------------
+    def _date(self, f: Field) -> str:
+        today = dt.date.today()
+        title = normalize_label(f.title)
+        if re.search(r"\b(birth|dob|born)\b", title):
+            d = today - dt.timedelta(days=self.rng.randint(18 * 365, 45 * 365))
+        else:
+            d = today + dt.timedelta(days=self.rng.randint(-180, 180))
+        out = d.isoformat()
+        if f.date_has_time:
+            out += f" {self.rng.randint(8, 20):02d}:{self.rng.choice([0, 15, 30, 45]):02d}"
+        return out
+
+    def _time(self, f: Field) -> str:
+        if f.time_is_duration:
+            secs = self.rng.randint(10 * 60, 3 * 3600)
+            return f"{secs // 3600}:{secs % 3600 // 60:02d}:{secs % 60:02d}"
+        return f"{self.rng.randint(8, 20):02d}:{self.rng.choice([0, 10, 15, 20, 30, 40, 45, 50]):02d}"
+
+    # -- text -----------------------------------------------------------------
+    def _text(self, f: Field) -> str:
+        v = f.validation
+        if v and v.kind == "number":
+            return self._number(f)
+        if v and v.kind == "text" and v.op == "email":
+            return self.faker.email()
+        if v and v.kind == "text" and v.op == "url":
+            return self.faker.url()
+        candidate = ""
+        for _ in range(12):
+            candidate = self._guess_text(f)
+            if v and v.kind == "text" and v.op == "contains" and v.args:
+                candidate = f"{v.args[0]} {candidate}"
+            if v and v.kind == "length" and v.args:
+                n = int(v.args[0])
+                if v.op == "max_chars":
+                    candidate = candidate[:n].strip() or candidate[:n]
+                elif v.op == "min_chars":
+                    while len(candidate) < n:
+                        candidate += " " + self.faker.sentence()
+            if not check_validation(v, candidate):
+                return candidate
+        return candidate  # regex rules we could not satisfy: the validator will say so
+
+    def _number(self, f: Field) -> str:
+        v = f.validation
+        a = [x for x in v.args if isinstance(x, (int, float))]
+        is_age = bool(re.search(r"\bage\b", normalize_label(f.title)))
+        lo, hi = (18, 60) if is_age else (1, 100)
+        op = v.op
+        if op == "between" and len(a) >= 2:
+            lo, hi = a[0], a[1]
+        elif op == "not_between" and len(a) >= 2:
+            lo, hi = a[1] + 1, a[1] + 20
+        elif op in ("gt", "ge") and a:
+            lo = a[0] + (1 if op == "gt" else 0)
+            hi = max(hi, lo + 50)
+        elif op in ("lt", "le") and a:
+            hi = a[0] - (1 if op == "lt" else 0)
+            lo = min(lo, hi - 50)
+        elif op == "eq" and a:
+            return str(a[0])
+        elif op == "ne" and a:
+            lo, hi = a[0] + 1, a[0] + 50
+        if isinstance(lo, float) or isinstance(hi, float):
+            return f"{self.rng.uniform(lo, hi):.2f}"
+        return str(self.rng.randint(int(lo), int(max(lo, hi))))
+
+    def _guess_text(self, f: Field) -> str:
+        t = normalize_label(f.title)
+        fk = self.faker
+        for pattern, make in self._rules():
+            if re.search(pattern, t):
+                return str(make())
+        if f.type == QType.PARAGRAPH:
+            return fk.paragraph(nb_sentences=self.rng.randint(2, 4))
+        return fk.sentence(nb_words=self.rng.randint(2, 6)).rstrip(".")
+
+    def _rules(self) -> List[tuple]:
+        fk, r = self.faker, self.rng
+
+        def safe(name: str, fallback: Callable[[], str]) -> Callable[[], str]:
+            fn = getattr(fk, name, None)
+            return fn if callable(fn) else fallback
+
+        return [
+            (r"\b(e ?mail|mail id|gmail)\b", fk.email),
+            (r"\bfirst name\b|\bgiven name\b", fk.first_name),
+            (r"\b(last name|surname|family name)\b", fk.last_name),
+            (r"\b(company|organi[sz]ation|employer|firm)\b", fk.company),
+            (r"\b(college|university|institute|school)\b",
+             lambda: f"{fk.last_name()} {r.choice(['University', 'College', 'Institute of Technology'])}"),
+            (r"\bname\b", fk.name),
+            (r"\b(phone|mobile|contact|whatsapp|cell)\b", lambda: fk.numerify("9#########")),
+            (r"\bage\b", lambda: str(r.randint(18, 60))),
+            (r"\b(roll|enrol?ment|registration|student id|employee id|usn|prn|id number)\b",
+             lambda: fk.bothify("??####").upper()),
+            (r"\b(city|town)\b", fk.city),
+            (r"\bcountry\b", fk.country),
+            (r"\bstate\b", safe("state", fk.city)),
+            (r"\b(zip|pin ?code|postal|postcode)\b", fk.postcode),
+            (r"\baddress\b", lambda: fk.address().replace("\n", ", ")),
+            (r"\b(job|role|designation|occupation|profession|position)\b", fk.job),
+            (r"\b(website|url|link|portfolio|linkedin|github)\b", fk.url),
+            (r"\b(dob|birth)\b", lambda: fk.date_of_birth(minimum_age=18, maximum_age=45).isoformat()),
+            (r"\byear\b", lambda: str(r.randint(2018, dt.date.today().year))),
+            (r"\b(how many|number of|count|quantity|amount)\b", lambda: str(r.randint(1, 20))),
+            (r"\b(feedback|comment|suggestion|why|describe|explain|opinion|thoughts|anything else|reason)\b",
+             lambda: fk.sentence(nb_words=r.randint(6, 16))),
+            (r"\bpassword\b", lambda: "".join(r.choices(string.ascii_letters + string.digits, k=10))),
+        ]
+
+
+def random_rows(form: Form, n: int, filler: RandomFiller) -> List[Dict[str, Any]]:
+    """Generate n complete rows (branch-aware) using validate_row's page walk."""
+    from ..validator import validate_row
+
+    rows = []
+    for i in range(n):
+        res = validate_row(form, {}, i, filler=filler)
+        rows.append(res.answers)
+    return rows

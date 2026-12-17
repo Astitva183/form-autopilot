@@ -337,7 +337,9 @@ def _branch_target(f: Field, value: Any) -> Optional[int]:
 # ---------------------------------------------------------------------------
 def validate_row(form: Form, row: Dict[str, Any], index: int = 0, *,
                  filler: Optional[Filler] = None, ctx: Optional[Context] = None,
-                 resolver: Optional[Resolver] = None) -> RowResult:
+                 resolver: Optional[Resolver] = None, defaults: Optional[Dict[str, Any]] = None) -> RowResult:
+    """Validate one response. ``defaults`` (e.g. from your profile) fill blank
+    answers; ``filler`` (a RandomFiller) fills what is still blank."""
     res = RowResult(index=index, page_history=[])
     resolver = resolver or Resolver(form)
     ctx = ctx or Context(index=index)
@@ -356,6 +358,10 @@ def validate_row(form: Form, row: Dict[str, Any], index: int = 0, *,
             by_key[key] = render(val, ctx)
         except TemplateError as e:
             res.issues.append(Issue("error", key, str(e)))
+
+    for key, val in (defaults or {}).items():
+        if _blank(by_key.get(key)):
+            by_key[key] = val
 
     used = set()
     page, seen = 0, set()
@@ -398,10 +404,12 @@ def validate_row(form: Form, row: Dict[str, Any], index: int = 0, *,
 
 
 def validate_rows(form: Form, rows: List[Dict[str, Any]], *, filler: Optional[Filler] = None,
-                  profile: Optional[Dict[str, Any]] = None, rng=None) -> List[RowResult]:
+                  profile: Optional[Dict[str, Any]] = None, defaults: Optional[Dict[str, Any]] = None,
+                  rng=None) -> List[RowResult]:
     resolver = Resolver(form)
     out = []
     for i, row in enumerate(rows):
-        ctx = Context(index=i, profile=profile, rng=rng, faker=getattr(filler, "faker", None))
-        out.append(validate_row(form, row, i, filler=filler, ctx=ctx, resolver=resolver))
+        ctx = Context(index=i, profile=profile, rng=rng or getattr(filler, "rng", None),
+                      faker=getattr(filler, "faker", None))
+        out.append(validate_row(form, row, i, filler=filler, ctx=ctx, resolver=resolver, defaults=defaults))
     return out
