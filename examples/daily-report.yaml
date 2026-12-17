@@ -6,6 +6,6 @@ responses:
     name_your_fully_name: "{{profile:name}}"
     where: Sài Gòn
     date: "{{today}}"
-    hour: "{{now:%-H}}h"
+    hour: "{{now:%-H}}h"        # %-H = hour without the leading zero (works on Windows too)
     place: [Cafe]
     your_choice: Okay

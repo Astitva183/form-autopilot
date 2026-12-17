@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+import sys
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
@@ -193,7 +194,8 @@ def prompt(
                 pyperclip.copy(text)
                 err.print("[green]prompt copied to the clipboard[/green]")
             except Exception as e:  # pyperclip missing or no clipboard
-                err.print(f"[yellow]could not copy ({e}); install with: pip install pyperclip[/yellow]")
+                err.print(f"[yellow]could not copy ({e}). Needs `pip install pyperclip`; on Linux also "
+                          f"xclip, xsel or wl-clipboard. Use -o prompt.md instead.[/yellow]")
         if not out and not copy:
             print(text)
         err.print("[dim]Paste it into any AI chat, save the JSON reply as responses.json, then run:\n"
@@ -446,5 +448,18 @@ def profile_match(form_ref: str = typer.Argument(..., metavar="FORM", help=FORM_
             console.print(f"[dim]still needed for required questions: {', '.join(missing)}[/dim]")
 
 
+def _utf8_output() -> None:
+    """Windows writes redirected output (`formpilot prompt URL > p.txt`) in the
+    old ANSI code page, which can't encode most non-English form text."""
+    for stream in (sys.stdout, sys.stderr):
+        enc = (getattr(stream, "encoding", "") or "").lower().replace("-", "")
+        if enc != "utf8" and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except (ValueError, OSError):
+                pass
+
+
 def main() -> None:
+    _utf8_output()
     app()

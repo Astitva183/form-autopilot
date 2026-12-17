@@ -20,14 +20,33 @@ formpilot submit URL --random --dry-run
 
 ## Install
 
-Needs Python 3.9+.
+Works on **Windows, macOS and Linux** with Python 3.9 or newer. It is pure Python and needs no browser or driver.
+
+**macOS / Linux**
 
 ```bash
 git clone https://github.com/Astitva183/form-autopilot.git
 cd form-autopilot
-pip install -e .                # or: uv pip install -e .
-pip install pyperclip           # optional: --copy puts prompts on the clipboard
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e .
 ```
+
+(A venv is needed on newer Ubuntu/Debian, where plain `pip install` is blocked. Or use `pipx install .` / `uv tool install .`)
+
+**Windows (PowerShell)**
+
+```powershell
+git clone https://github.com/Astitva183/form-autopilot.git
+cd form-autopilot
+py -m venv .venv; .venv\Scripts\Activate.ps1
+pip install -e .
+```
+
+If PowerShell refuses to run `Activate.ps1`, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once. If the `formpilot` command isn't found, `python -m formpilot` does the same thing.
+
+**Optional: clipboard** (`prompt --copy`): `pip install pyperclip`. On Linux this also needs `xclip`, `xsel` or `wl-clipboard`. Without it, use `-o prompt.md`.
+
+The wizard works in Windows Terminal, PowerShell and cmd. In Git Bash (mintty), arrow-key menus may not work: use Windows Terminal there, or run `winpty formpilot`.
 
 ## Quick start
 
@@ -44,6 +63,8 @@ formpilot submit "$URL" --data answers.csv --delay 2-6  # …then send
 ```
 
 Or run `formpilot` with no arguments and the wizard walks through all of it.
+
+> **On Windows (PowerShell)** the commands are the same, with a few syntax changes: set variables with `$URL = "https://..."`, set env vars with `$env:GROQ_API_KEY = "..."`, and continue long lines with `` ` `` instead of `\`. Quotes inside `--set` work as shown.
 
 ## What `fetch` shows
 
@@ -96,7 +117,7 @@ A file holds a list of responses. Column names can be any of:
 - the **question title** (`Full name`), case and punctuation ignored, near misses accepted
 - the **entry id** (`entry.2112281434` or `2112281434`)
 
-Columns starting with `_` are notes and are ignored.
+Columns starting with `_` are notes and are ignored. CSVs saved from Excel load as they are, including Windows "ANSI" encoding and `;`-separated files from European locales.
 
 | question type | value |
 |---|---|
@@ -123,7 +144,7 @@ Rendered separately for each response:
 | placeholder | becomes |
 |---|---|
 | `{{today}}`, `{{yesterday}}`, `{{tomorrow}}` | `2026-12-17`, or a custom format: `{{today:%d/%m/%Y}}` |
-| `{{now}}` | `14:05`, or a custom format: `{{now:%H:%M:%S}}` |
+| `{{now}}` | `14:05`, or a custom format: `{{now:%H:%M:%S}}`. `%-H`, `%-d`… drop the leading zero on every OS |
 | `{{rand:1-10}}` | a random whole number in the range |
 | `{{choice:A\|B\|C}}` | one of the listed values |
 | `{{faker:name}}` | any [Faker](https://faker.readthedocs.io/) provider: `email`, `city`, `phone_number`, `company`… |
@@ -201,14 +222,24 @@ formpilot submit URL --profile --set "Which workshop?=Robotics"
 
 Well-known keys (`name`, `email`, `phone`, `college`, `roll_no`, `city`, `company`, `linkedin`…) match the usual ways of asking ("Your full name", "Mobile number", "Enrollment no."). Any other key matches questions whose title contains it. The profile lives in `~/.formpilot/profile.yaml`; `FORMPILOT_PROFILE` points to another file.
 
-## Recurring reports (cron)
+## Recurring reports
+
+`examples/daily-report.yaml` uses `{{today}}`, `{{now}}` and `{{profile:...}}`, so each day's submission gets fresh values.
+
+**macOS / Linux (cron)**: `crontab -e`, then:
 
 ```bash
-# examples/daily-report.yaml uses {{today}}, {{now}}, {{profile:...}}
-0 9 * * 1-5  cd ~/reports && formpilot submit "$URL" --data daily-report.yaml --yes >> report.log 2>&1
+0 9 * * 1-5  cd ~/reports && /path/to/.venv/bin/formpilot submit "FORM_URL" --data daily-report.yaml --yes >> report.log 2>&1
 ```
 
-If the form owner edits the form, the next run warns you that it changed and `validate` explains what no longer fits.
+**Windows (Task Scheduler)**:
+
+```powershell
+schtasks /Create /TN "Daily form" /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 09:00 `
+  /TR "cmd /c cd /d C:\reports && C:\path\to\.venv\Scripts\formpilot.exe submit FORM_URL --data daily-report.yaml --yes >> report.log 2>&1"
+```
+
+If the form owner edits the form, the next run warns you that it changed, and `validate` explains what no longer fits.
 
 ## How it works
 

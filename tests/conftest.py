@@ -38,9 +38,9 @@ def synth():
 
 @pytest.fixture
 def demo_all():
-    return parse_form(json.loads((FIXTURES / "demo_all_types.json").read_text()), fbzx="1")
+    return parse_form(json.loads((FIXTURES / "demo_all_types.json").read_text(encoding="utf-8")), fbzx="1")
 
 
 @pytest.fixture
 def demo_multi():
-    return parse_form(json.loads((FIXTURES / "demo_multipage.json").read_text()), fbzx="2")
+    return parse_form(json.loads((FIXTURES / "demo_multipage.json").read_text(encoding="utf-8")), fbzx="2")

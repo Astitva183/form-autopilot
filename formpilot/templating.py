@@ -2,7 +2,7 @@
 
     {{today}}            2026-12-17 (also {{today:%d/%m/%Y}})
     {{yesterday}} {{tomorrow}}
-    {{now}}              14:05      (also {{now:%H:%M:%S}})
+    {{now}}              14:05      (also {{now:%H:%M:%S}}; %-H drops the zero, on any OS)
     {{rand:1-10}}        random whole number in the range
     {{choice:A|B|C}}     one of the listed values
     {{faker:name}}       any Faker provider: name, email, city, phone_number, company...
@@ -47,14 +47,26 @@ class Context:
         return self._faker
 
 
+_NOPAD = re.compile(r"%[-#]([a-zA-Z])")
+
+
+def strftime(value: "dt.date", fmt: str) -> str:
+    """strftime that understands %-d / %#d (no zero padding) on every OS.
+    Windows only knows %#d and Linux/macOS only %-d, so do it ourselves."""
+    def unpad(m: "re.Match[str]") -> str:
+        out = value.strftime("%" + m.group(1))
+        return out.lstrip("0") or "0"
+    return value.strftime(_NOPAD.sub(lambda m: unpad(m).replace("%", "%%"), fmt))
+
+
 def _sub(m: "re.Match[str]", ctx: Context) -> str:
     name, arg = m.group(1).lower(), (m.group(2) or "").strip()
     today = ctx.now.date()
     if name in ("today", "yesterday", "tomorrow"):
         d = today + dt.timedelta(days={"today": 0, "yesterday": -1, "tomorrow": 1}[name])
-        return d.strftime(arg) if arg else d.isoformat()
+        return strftime(d, arg) if arg else d.isoformat()
     if name == "now":
-        return ctx.now.strftime(arg or "%H:%M")
+        return strftime(ctx.now, arg or "%H:%M")
     if name == "rand":
         try:
             lo, hi = (int(x) for x in arg.split("-", 1))

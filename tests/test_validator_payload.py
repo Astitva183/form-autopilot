@@ -99,3 +99,17 @@ def test_data_io_roundtrip(tmp_path, synth):
         back = load_rows(str(p))
         assert back[0]["full_name"] == "A"
     assert parse_text("a,b\n1,\n", "csv") == [{"a": "1", "b": None}]
+
+
+def test_no_padding_formats_are_portable():
+    ctx = Context(now=dt.datetime(2026, 3, 7, 9, 5))
+    assert render("{{now:%-H}}h", ctx) == "9h"
+    assert render("{{now:%#H:%M}}", ctx) == "9:05"
+    assert render("{{today:%-d/%-m/%Y}}", ctx) == "7/3/2026"
+    assert render("{{now:%-M}} 100%", ctx) == "5 100%"
+
+
+def test_excel_csv_cp1252_and_semicolons(tmp_path):
+    p = tmp_path / "excel.csv"
+    p.write_bytes("Name;City\r\nJosé;São Paulo\r\n".encode("cp1252"))
+    assert load_rows(str(p)) == [{"Name": "José", "City": "São Paulo"}]

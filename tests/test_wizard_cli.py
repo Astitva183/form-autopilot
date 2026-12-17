@@ -27,7 +27,7 @@ def test_wizard_random_file_then_dry_run(tmp_path, demo_all, monkeypatch):
     ])
     monkeypatch.setattr(wizard, "_ask", lambda q: next(answers))
     wizard.run_wizard()
-    assert len(json.load(open(out))["responses"]) == 3
+    assert len(json.load(open(out, encoding="utf-8"))["responses"]) == 3
     assert next(answers, None) is None  # every scripted answer was used
 
 
@@ -43,7 +43,7 @@ def test_cli_generate_validate_submit_dry_run(tmp_path, demo_all, monkeypatch):
     assert r.exit_code == 0 and "2 response(s) ready" in r.output, r.output
     r = runner.invoke(app, ["template", form_ref, "-o", str(tmp_path / "t.json")])
     assert r.exit_code == 0
-    t = json.load(open(tmp_path / "t.json"))
+    t = json.load(open(tmp_path / "t.json", encoding="utf-8"))
     assert "where" in t["_fields"] and t["responses"][0]["place"] == []
     r = runner.invoke(app, ["links", form_ref, "--random", "-n", "2"])
     assert r.exit_code == 0 and r.output.count("usp=pp_url") == 2

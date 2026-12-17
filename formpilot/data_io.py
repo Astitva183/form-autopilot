@@ -53,7 +53,12 @@ def parse_text(text: str, fmt: str = "json", src: str = "<text>") -> List[Row]:
 
         return _rows_from_obj(yaml.safe_load(text), src)
     if fmt in ("csv", "tsv"):
-        reader = csv.DictReader(text.splitlines(), delimiter="\t" if fmt == "tsv" else ",")
+        lines = text.splitlines()
+        delim = "\t" if fmt == "tsv" else ","
+        header = lines[0] if lines else ""
+        if fmt == "csv" and "," not in header and ";" in header:
+            delim = ";"  # Excel in many European locales
+        reader = csv.DictReader(lines, delimiter=delim)
         return [{k.strip(): (v if v != "" else None) for k, v in r.items() if k} for r in reader]
     raise DataError(f"{src}: unsupported format {fmt!r} (use .json, .jsonl, .yaml, .csv or .tsv)")
 
@@ -62,7 +67,13 @@ def load_rows(path: str) -> List[Row]:
     p = Path(path)
     if not p.exists():
         raise DataError(f"file not found: {path}")
-    return parse_text(p.read_text(encoding="utf-8-sig"), p.suffix or "json", str(p))
+    raw = p.read_bytes()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        # Excel on Windows saves "CSV (Comma delimited)" in the ANSI code page
+        text = raw.decode("cp1252", errors="replace")
+    return parse_text(text, p.suffix or "json", str(p))
 
 
 def _cell(v: Any) -> str:
