@@ -1,0 +1,101 @@
+import datetime as dt
+
+from formpilot.data_io import load_rows, parse_text, save_rows
+from formpilot.payload import build_body, prefill_link
+from formpilot.templating import RANDOM, Context, render
+from formpilot.validator import Resolver, validate_row
+
+BASE = {"email": "a@b.co", "full_name": "Ann", "age": "30"}
+
+
+def levels(res):
+    return {(i.level, i.key) for i in res.issues}
+
+
+def test_resolver_accepts_key_title_and_entry(synth):
+    r = Resolver(synth)
+    assert r.resolve("full_name") == "full_name"
+    assert r.resolve("Full Name") == "full_name"
+    assert r.resolve("entry.102") == "age"
+    assert r.resolve("102") == "age"
+    assert r.resolve("Email address") == "email"
+    assert r.resolve("nonsense column") is None
+
+
+def test_branch_yes_skips_section_a(synth):
+    res = validate_row(synth, {**BASE, "do_you_code": "yes", "favourite_fruit": "Apple",
+                               "languages": ["python", "Go"]})
+    assert res.ok, res.issues
+    assert res.page_history == [0, 2]
+    assert res.answers["do_you_code"] == "Yes"
+    assert res.answers["languages"] == ["Python", "Go"]
+    assert ("warning", "favourite_fruit") in levels(res)  # page never reached
+    assert "favourite_fruit" not in res.answers
+
+
+def test_branch_no_submits_right_away(synth):
+    res = validate_row(synth, {**BASE, "do_you_code": "No"})
+    assert res.ok and res.page_history == [0]
+
+
+def test_other_answer_follows_default_flow(synth):
+    res = validate_row(synth, {**BASE, "do_you_code": "Sometimes"})
+    assert res.ok
+    assert res.page_history == [0, 1]  # Section A, then its header-level "submit"
+    body = build_body(synth, res)
+    assert body["entry.103"] == "__other_option__"
+    assert body["entry.103.other_option_response"] == "Sometimes"
+
+
+def test_errors(synth):
+    res = validate_row(synth, {"email": "nope", "full_name": "x" * 25, "age": "12", "do_you_code": "Yes",
+                               "languages": []})
+    keys = {i.key for i in res.errors}
+    assert {"email", "full_name", "age", "languages"} <= keys
+    assert not res.ok
+
+
+def test_date_time_and_payload(synth):
+    res = validate_row(synth, {**BASE, "do_you_code": "Yes", "languages": "Rust; Elixir",
+                               "when": "17/12/2026 9:30 pm", "how_long": "1:05", "rate": 4,
+                               "website": "example.com"})
+    assert res.ok, res.issues
+    assert res.answers["when"] == "2026-12-17 21:30"
+    assert res.answers["how_long"] == "1:05:00"
+    body = build_body(synth, res)
+    assert body["entry.107_year"] == "2026" and body["entry.107_hour"] == "21"
+    assert body["entry.108_second"] == "00"
+    assert body["entry.106"] == ["Rust", "__other_option__"]
+    assert body["entry.106.other_option_response"] == "Elixir"
+    assert body["entry.110"] == "4"
+    assert body["emailAddress"] == "a@b.co"
+    assert body["pageHistory"] == "0,2" and body["fbzx"] == "123"
+    link = prefill_link(synth, res)
+    assert "entry.107=2026-12-17+21%3A30" in link and link.startswith(synth.view_url)
+
+
+def test_fuzzy_option_fix(demo_all):
+    res = validate_row(demo_all, {"email": "x@y.z", "name_your_fully_name": "A", "where": "new york",
+                                  "date": "2026-01-02", "hour": "3H", "place": "cafe", "your_choice": "okay"})
+    assert res.ok, res.issues
+    assert res.answers["where"] == "New York" and res.answers["hour"] == "3h"
+
+
+def test_templating():
+    ctx = Context(index=4, profile={"email": "me@x.io"}, now=dt.datetime(2026, 12, 17, 8, 5))
+    assert render("{{today}}", ctx) == "2026-12-17"
+    assert render("{{now}} #{{n}}", ctx) == "08:05 #5"
+    assert render("{{profile:email}}", ctx) == "me@x.io"
+    assert render(" {{random}} ", ctx) == RANDOM
+    assert render("{{choice:A|B}}", ctx) in ("A", "B")
+    assert 1 <= int(render("{{rand:1-3}}", ctx)) <= 3
+
+
+def test_data_io_roundtrip(tmp_path, synth):
+    rows = [{"full_name": "A", "languages": ["Go", "Rust"]}]
+    for ext in ("json", "jsonl", "yaml", "csv"):
+        p = tmp_path / f"d.{ext}"
+        save_rows(str(p), rows, synth)
+        back = load_rows(str(p))
+        assert back[0]["full_name"] == "A"
+    assert parse_text("a,b\n1,\n", "csv") == [{"a": "1", "b": None}]

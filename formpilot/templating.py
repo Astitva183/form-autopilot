@@ -1,0 +1,94 @@
+"""``{{...}}`` placeholders inside answer values, rendered once per response.
+
+    {{today}}            2026-12-17 (also {{today:%d/%m/%Y}})
+    {{yesterday}} {{tomorrow}}
+    {{now}}              14:05      (also {{now:%H:%M:%S}})
+    {{rand:1-10}}        random whole number in the range
+    {{choice:A|B|C}}     one of the listed values
+    {{faker:name}}       any Faker provider: name, email, city, phone_number, company...
+    {{profile:email}}    a value from your saved profile
+    {{n}}                1-based response number
+    {{uuid}}             random id
+    {{random}}           (whole value only) let the random filler pick a valid answer
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import random
+import re
+import uuid
+from typing import Any, Dict, Optional
+
+RANDOM = "{{random}}"
+_TOKEN = re.compile(r"\{\{\s*([a-zA-Z_]+)\s*(?::([^}]*))?\}\}")
+
+
+class TemplateError(ValueError):
+    pass
+
+
+class Context:
+    def __init__(self, index: int = 0, profile: Optional[Dict[str, Any]] = None,
+                 faker: Any = None, rng: Optional[random.Random] = None,
+                 now: Optional[dt.datetime] = None):
+        self.index = index
+        self.profile = profile or {}
+        self._faker = faker
+        self.rng = rng or random.Random()
+        self.now = now or dt.datetime.now()
+
+    @property
+    def faker(self):
+        if self._faker is None:
+            from faker import Faker
+
+            self._faker = Faker()
+        return self._faker
+
+
+def _sub(m: "re.Match[str]", ctx: Context) -> str:
+    name, arg = m.group(1).lower(), (m.group(2) or "").strip()
+    today = ctx.now.date()
+    if name in ("today", "yesterday", "tomorrow"):
+        d = today + dt.timedelta(days={"today": 0, "yesterday": -1, "tomorrow": 1}[name])
+        return d.strftime(arg) if arg else d.isoformat()
+    if name == "now":
+        return ctx.now.strftime(arg or "%H:%M")
+    if name == "rand":
+        try:
+            lo, hi = (int(x) for x in arg.split("-", 1))
+        except ValueError as e:
+            raise TemplateError(f"{{{{rand:{arg}}}}}: use {{{{rand:LOW-HIGH}}}}") from e
+        return str(ctx.rng.randint(lo, hi))
+    if name == "choice":
+        opts = [o.strip() for o in arg.split("|") if o.strip()]
+        if not opts:
+            raise TemplateError("{{choice:...}} needs options separated by |")
+        return ctx.rng.choice(opts)
+    if name == "faker":
+        fn = getattr(ctx.faker, arg, None)
+        if not callable(fn):
+            raise TemplateError(f"unknown faker provider {arg!r}")
+        return str(fn())
+    if name == "profile":
+        if arg not in ctx.profile:
+            raise TemplateError(f"profile has no {arg!r} (run: formpilot profile set {arg} VALUE)")
+        return str(ctx.profile[arg])
+    if name == "n":
+        return str(ctx.index + 1)
+    if name == "uuid":
+        return uuid.uuid4().hex[:12]
+    if name == "random":
+        raise TemplateError("{{random}} must be the whole value, not part of a text")
+    raise TemplateError(f"unknown placeholder {{{{{name}}}}}")
+
+
+def render(value: Any, ctx: Context) -> Any:
+    if isinstance(value, list):
+        return [render(v, ctx) for v in value]
+    if not isinstance(value, str) or "{{" not in value:
+        return value
+    if value.strip().lower() == RANDOM:
+        return RANDOM
+    return _TOKEN.sub(lambda m: _sub(m, ctx), value)
