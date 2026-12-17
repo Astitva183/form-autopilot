@@ -1,5 +1,16 @@
 # formpilot
 
+[![tests](https://github.com/Astitva183/form-autopilot/actions/workflows/tests.yml/badge.svg)](https://github.com/Astitva183/form-autopilot/actions/workflows/tests.yml)
+[![release](https://img.shields.io/github/v/release/Astitva183/form-autopilot)](https://github.com/Astitva183/form-autopilot/releases)
+![python](https://img.shields.io/badge/python-3.9%2B-blue)
+![platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
+
+```bash
+uv tool install git+https://github.com/Astitva183/form-autopilot.git
+# or
+pipx install git+https://github.com/Astitva183/form-autopilot.git
+```
+
 Read any public Google Form from the terminal, see every question it asks, and fill it from:
 
 - **random answers** that follow each question's type, options and validation rules, with optional weights,
@@ -9,6 +20,8 @@ Read any public Google Form from the terminal, see every question it asks, and f
 - **your saved profile** (name, email, phone…), matched to questions by their titles.
 
 Answers are checked against the form before anything is sent. You can preview with a dry run, or produce pre-filled links that a person reviews and submits.
+
+![formpilot demo: fetch a form, generate answers, dry-run submit, and the wizard](docs/demo.gif)
 
 ```
 formpilot                       # interactive wizard
@@ -21,6 +34,23 @@ formpilot submit URL --random --dry-run
 ## Install
 
 Works on **Windows, macOS and Linux** with Python 3.9 or newer. It is pure Python and needs no browser or driver.
+
+### One line (recommended)
+
+```bash
+uv tool install git+https://github.com/Astitva183/form-autopilot.git
+# or
+pipx install git+https://github.com/Astitva183/form-autopilot.git
+```
+
+The same command works in macOS/Linux terminals and in Windows PowerShell. It puts `formpilot` on your PATH in its own isolated environment.
+
+- **A specific release:** `uv tool install git+https://github.com/Astitva183/form-autopilot.git@v1.0.0`
+- **Upgrade:** `uv tool upgrade formpilot` (or `pipx upgrade formpilot`)
+- **Clipboard support:** `uv tool install "formpilot[clipboard] @ git+https://github.com/Astitva183/form-autopilot.git"`
+- **Don't have uv?** macOS/Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`. Windows: `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`. uv downloads a suitable Python for you if needed.
+
+### From source (to hack on it)
 
 **macOS / Linux**
 
@@ -44,7 +74,7 @@ pip install -e .
 
 If PowerShell refuses to run `Activate.ps1`, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once. If the `formpilot` command isn't found, `python -m formpilot` does the same thing.
 
-**Optional: clipboard** (`prompt --copy`): `pip install pyperclip`. On Linux this also needs `xclip`, `xsel` or `wl-clipboard`. Without it, use `-o prompt.md`.
+**Optional: clipboard** (`prompt --copy`): `pip install pyperclip` (or `pip install -e ".[clipboard]"`). On Linux this also needs `xclip`, `xsel` or `wl-clipboard`. Without it, use `-o prompt.md`.
 
 The wizard works in Windows Terminal, PowerShell and cmd. In Git Bash (mintty), arrow-key menus may not work: use Windows Terminal there, or run `winpty formpilot`.
 
@@ -63,6 +93,8 @@ formpilot submit "$URL" --data answers.csv --delay 2-6  # …then send
 ```
 
 Or run `formpilot` with no arguments and the wizard walks through all of it.
+
+**No form handy?** In a clone of this repo, `examples/demo-form.json` is a saved sample form ("Campus Café Feedback", with branching, a grid and a number rule). Every command accepts it in place of a URL, so you can try things offline: `formpilot fetch examples/demo-form.json`, `formpilot submit examples/demo-form.json --random -n 3 --dry-run`. (It isn't a real form, so only dry runs make sense.)
 
 > **On Windows (PowerShell)** the commands are the same, with a few syntax changes: set variables with `$URL = "https://..."`, set env vars with `$env:GROQ_API_KEY = "..."`, and continue long lines with `` ` `` instead of `\`. Quotes inside `--set` work as shown.
 

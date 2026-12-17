@@ -1,0 +1,26 @@
+# Changelog
+
+## v1.0.0 — 2026-12-17
+
+First release.
+
+**Understand a form**
+- `fetch`: every page, question, key, type, option, required flag, validation rule, scale label and branch, as tables or Markdown; schema saved as JSON for offline use
+- Schema cache that reports what changed since the last fetch
+
+**Get answers four ways**
+- Random answers that follow types, options, validation rules, checkbox counts and branching; title-aware text through Faker; weights file with per-option weights and scale presets
+- Your own JSON / JSONL / YAML / CSV / TSV files: columns by key, title or entry id; fuzzy fixes; `{{today}}`, `{{faker:...}}`, `{{profile:...}}`, `{{random}}` placeholders; Excel CSVs (ANSI encoding, `;` separators)
+- Copy-paste AI prompt (no key needed) and a reader for AI replies
+- OpenAI-compatible API: OpenAI, Gemini, Groq, OpenRouter, DeepSeek, Ollama or any base URL; batched, validated, de-duplicated
+- Saved profile matched to questions by title
+
+**Submit safely**
+- Dry run, preview, confirmation, random delay between rows, retries with back-off, run log, resume
+- Pre-filled links for a person to review and submit
+
+**Everywhere**
+- Interactive wizard (`formpilot` with no arguments)
+- API keys from `./.env` and `~/.formpilot/.env`; `formpilot providers` shows which keys were found
+- Windows, macOS and Linux; Python 3.9+; CI on Ubuntu and Windows
+- One-line install: `uv tool install git+https://github.com/Astitva183/form-autopilot.git`
