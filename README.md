@@ -21,7 +21,7 @@ Read any public Google Form from the terminal, see every question it asks, and f
 
 Answers are checked against the form before anything is sent. You can preview with a dry run, or produce pre-filled links that a person reviews and submits.
 
-![formpilot demo: fetch a form, generate answers, dry-run submit, and the wizard](docs/demo.gif)
+![formpilot demo: fetch a form, generate answers, dry-run submit, and the wizard](https://raw.githubusercontent.com/Astitva183/form-autopilot/main/docs/demo.gif)
 
 ```
 formpilot                       # interactive wizard
@@ -168,7 +168,7 @@ Columns starting with `_` are notes and are ignored. CSVs saved from Excel load 
 ]}
 ```
 
-See [`examples/`](examples/) for JSON, CSV, a weights file, a daily-report file and a profile.
+See [`examples/`](https://github.com/Astitva183/form-autopilot/tree/main/examples) for JSON, CSV, a weights file, a daily-report file and a profile.
 
 ### Placeholders
 
