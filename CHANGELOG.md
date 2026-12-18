@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.0.1 — 2026-12-18
+
+- On PyPI: `uv tool install formpilot`, `pipx install formpilot` or `pip install formpilot`; try it with `uvx formpilot`
+- GitHub releases now publish to PyPI automatically (Trusted Publishing, no stored token)
+- Package metadata: SPDX license, keywords, Python version classifiers, project links; the source archive includes the test fixtures and examples
+- README images and links work on the PyPI page
+- CI uses current GitHub Actions versions
+
 ## v1.0.0 — 2026-12-17
 
 First release.

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "formpilot"
-version = "1.0.0"
+version = "1.0.1"
 description = "Inspect any public Google Form, then fill it from random, preloaded, or AI-generated data."
 readme = "README.md"
 requires-python = ">=3.9"

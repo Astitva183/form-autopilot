@@ -1,14 +1,13 @@
 # formpilot
 
 [![tests](https://github.com/Astitva183/form-autopilot/actions/workflows/tests.yml/badge.svg)](https://github.com/Astitva183/form-autopilot/actions/workflows/tests.yml)
-[![release](https://img.shields.io/github/v/release/Astitva183/form-autopilot)](https://github.com/Astitva183/form-autopilot/releases)
-![python](https://img.shields.io/badge/python-3.9%2B-blue)
+[![PyPI](https://img.shields.io/pypi/v/formpilot)](https://pypi.org/project/formpilot/)
+[![python](https://img.shields.io/pypi/pyversions/formpilot)](https://pypi.org/project/formpilot/)
 ![platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
 
 ```bash
-uv tool install git+https://github.com/Astitva183/form-autopilot.git
-# or
-pipx install git+https://github.com/Astitva183/form-autopilot.git
+uv tool install formpilot      # or: pipx install formpilot
+uvx formpilot                  # try it without installing
 ```
 
 Read any public Google Form from the terminal, see every question it asks, and fill it from:
@@ -38,16 +37,20 @@ Works on **Windows, macOS and Linux** with Python 3.9 or newer. It is pure Pytho
 ### One line (recommended)
 
 ```bash
-uv tool install git+https://github.com/Astitva183/form-autopilot.git
+uv tool install formpilot
 # or
-pipx install git+https://github.com/Astitva183/form-autopilot.git
+pipx install formpilot
+# or, inside a virtual environment
+pip install formpilot
 ```
 
-The same command works in macOS/Linux terminals and in Windows PowerShell. It puts `formpilot` on your PATH in its own isolated environment.
+The same command works in macOS/Linux terminals and in Windows PowerShell. `uv tool` and `pipx` put `formpilot` on your PATH in its own isolated environment.
 
-- **A specific release:** `uv tool install git+https://github.com/Astitva183/form-autopilot.git@v1.0.0`
+- **Try it without installing:** `uvx formpilot fetch URL` (or just `uvx formpilot` for the wizard)
 - **Upgrade:** `uv tool upgrade formpilot` (or `pipx upgrade formpilot`)
-- **Clipboard support:** `uv tool install "formpilot[clipboard] @ git+https://github.com/Astitva183/form-autopilot.git"`
+- **A specific version:** `uv tool install formpilot==1.0.1`
+- **Clipboard support:** `uv tool install "formpilot[clipboard]"`
+- **Unreleased changes from GitHub:** `uv tool install git+https://github.com/Astitva183/form-autopilot.git`
 - **Don't have uv?** macOS/Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`. Windows: `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`. uv downloads a suitable Python for you if needed.
 
 ### From source (to hack on it)
