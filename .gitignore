@@ -9,3 +9,4 @@ dist/
 .formpilot/
 .env
 *.local.json
+uv.lock
