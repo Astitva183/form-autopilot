@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Cross-field rules in weights files (`_rules` with `when:` / `then:`), so random rows don't contradict themselves: a Student gets a student's income and age, poor service gets poor ratings
+- Weights values: a fixed answer (`country: India`), a list of options (`year: [1st year, 2nd year]`), a range (`age: {min: 18, max: 30}`, scale points, dates) and `skip`
+- YAML `Yes`/`No` (which YAML reads as true/false) now match Yes/No options in weights files
+- New example: `examples/cafe-rules.yaml`
+
 ## v1.0.1 — 2026-12-18
 
 - On PyPI: `uv tool install formpilot`, `pipx install formpilot` or `pip install formpilot`; try it with `uvx formpilot`

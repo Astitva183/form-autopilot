@@ -1,0 +1,37 @@
+# Weights with cross-field rules, for the offline demo form:
+#   formpilot generate examples/demo-form.json --weights examples/cafe-rules.yaml -n 50 -o cafe.csv
+#
+# Without rules every question is answered on its own, so a "1 out of 5"
+# service can come with "Good" speed. Each rule looks at answers given earlier
+# in the same response and replaces the usual weights for later questions.
+
+_skip_optional: 0.2
+how_much_did_you_spend: {min: 40, max: 250}   # a number in this range
+
+_rules:
+  # Poor service: speed and food are rated badly too
+  - when: {how_was_the_service: {max: 2}}
+    then:
+      rate_us__speed: {Bad: 4, OK: 1}
+      rate_us__food: [Bad, OK]
+
+  # Great service: no "Bad" ratings
+  - when: {how_was_the_service: 5}
+    then:
+      rate_us__speed: {OK: 1, Good: 3}
+      rate_us__food: {OK: 1, Good: 3}
+
+  # First-years come most often
+  - when: {year_of_study: 1st year}
+    then:
+      how_often_do_you_visit_the_cafe: {Daily: 3, A few times a week: 2, Rarely: 1}
+
+  # A sandwich costs more than a coffee. Rules later in the list win,
+  # so someone who ordered both gets the sandwich range.
+  - when: {what_did_you_order: [Coffee, Tea]}
+    then:
+      how_much_did_you_spend: {min: 20, max: 80}
+  - when: {what_did_you_order: Sandwich}
+    then:
+      how_much_did_you_spend: {min: 120, max: 300}
+      rate_us__price: [OK, Bad]

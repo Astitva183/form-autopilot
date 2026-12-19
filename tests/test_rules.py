@@ -154,3 +154,14 @@ def test_decimal_range(people):
 def test_range_mistakes(people, weights, message):
     with pytest.raises(ValueError, match=message):
         RandomFiller(people, weights)
+
+
+def test_weighted_text_answers_and_fixed_date(people):
+    out = rows(people, yaml.safe_load("""
+_skip_optional: 0
+company: {Acme: 9, Globex: 1}
+start_date: 2026-01-05
+"""), n=200)
+    acme = sum(r["company"] == "Acme" for r in out)
+    assert {r["company"] for r in out} == {"Acme", "Globex"} and acme > 150
+    assert {r["start_date"] for r in out} == {"2026-01-05"}

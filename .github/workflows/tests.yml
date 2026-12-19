@@ -38,6 +38,8 @@ jobs:
           formpilot generate schema.json -n 5 -o r.csv --seed 1
           formpilot validate schema.json r.csv
           formpilot submit schema.json --data r.csv --dry-run
+          formpilot generate examples/demo-form.json --weights examples/cafe-rules.yaml -n 20 -o rules.csv --seed 1
+          formpilot validate examples/demo-form.json rules.csv
           formpilot submit schema.json --data examples/daily-report.yaml --dry-run
           python -m formpilot links schema.json --random -n 1
         env:

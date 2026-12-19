@@ -1,5 +1,6 @@
 # Bias for random answers: formpilot generate FORM --weights examples/weights.yaml
 # Keys are field keys (see `formpilot fetch`) or question titles.
+# Answers that depend on each other (cross-field rules): see cafe-rules.yaml.
 
 _skip_optional: 0.3        # chance an optional question is left empty
 _scales: positive          # every linear scale / rating / grid: positive | negative | neutral | extreme | uniform

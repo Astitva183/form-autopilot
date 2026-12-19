@@ -171,7 +171,7 @@ Columns starting with `_` are notes and are ignored. CSVs saved from Excel load 
 ]}
 ```
 
-See [`examples/`](https://github.com/Astitva183/form-autopilot/tree/main/examples) for JSON, CSV, a weights file, a daily-report file and a profile.
+See [`examples/`](https://github.com/Astitva183/form-autopilot/tree/main/examples) for JSON, CSV, a weights file, cross-field rules, a daily-report file and a profile.
 
 ### Placeholders
 
@@ -201,11 +201,61 @@ how_did_you_hear: {Instagram: 5, Friend: 3, Poster: 1}
 satisfaction: extreme
 languages: {Python: 4, Go: 1, _other: 1}   # _other: sometimes type an "Other" answer
 city: [Delhi, Pune, Mumbai]                # text question: pick from a list
-nickname: {_skip: 0.8}
+age: {min: 18, max: 30}                    # a number, scale point or date in this range
+nickname: {_skip: 0.8}                     # or `nickname: skip` to never answer it
 ```
 
 ```bash
 formpilot generate URL -n 100 --weights weights.yaml --locale en_IN --seed 42 -o demo.csv
+```
+
+### Cross-field rules
+
+Each question is normally answered on its own, so a random "Student" can earn "Over 75k". Add `_rules` to the weights file to keep the answers in a response consistent. A rule looks at answers given earlier in the same response and replaces the weights of questions that come later:
+
+```yaml
+_rules:
+  - when: {role: Student}                  # this response answered "Student"
+    then:
+      monthly_income: {No income: 5, Under 25k: 1}
+      age: {min: 17, max: 24}
+      company: skip                        # leave it empty
+  - when: {role: [Employed, Self-employed], age: {min: 40}}   # both must hold
+    then:
+      monthly_income: [25k-75k, Over 75k]
+```
+
+| `when:` value | matches when the earlier answer is… |
+|---|---|
+| `Student` | Student (for checkboxes: Student is ticked) |
+| `[Student, Intern]` | any of these |
+| `{not: Student}` | anything else |
+| `{min: 18, max: 25}` | a number, scale point or date in the range (either end can be left out) |
+| `Other` | a typed "Other" answer |
+
+| `then:` value | answer |
+|---|---|
+| `{A: 5, B: 1}` | weighted options (or text answers); unlisted options are never picked |
+| `[A, B]` | one of these, equally likely |
+| `A` | always A |
+| `{min: 17, max: 24}` | a number, scale point or date in the range |
+| `positive`, `negative`, `neutral`, `extreme` | a scale preset |
+| `skip` | leave the question empty (optional questions only) |
+
+All of these `then:` values also work at the top level of the file.
+
+- Name questions by key or title, as everywhere else.
+- Rules only look back. The `when:` question must come before the `then:` question in the form, because answers are picked in form order.
+- A question that was left empty never matches, not even `{not: ...}`.
+- If several matching rules set the same question, the last one wins.
+- Rules also apply when random answers fill the blanks in your own data (`--fill-random`), based on the answers you gave.
+- Mistakes are reported before anything is generated: an option that doesn't exist, a rule that looks forward, `skip` on a required question.
+- Rules shape random answers only. For AI-generated answers, describe the same relationships with `--instructions`.
+
+Try it offline:
+
+```bash
+formpilot generate examples/demo-form.json --weights examples/cafe-rules.yaml -n 50 -o cafe.csv
 ```
 
 ## AI-generated answers
