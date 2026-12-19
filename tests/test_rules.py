@@ -113,3 +113,44 @@ def test_fixed_values_and_option_lists(people):
 def test_mistakes_are_reported_up_front(people, weights, message):
     with pytest.raises(ValueError, match=message):
         RandomFiller(people, weights)
+
+
+def test_number_range_for_students(people):
+    weights = {"_rules": [{"when": {"role": "Student"}, "then": {"age": {"min": 17, "max": 24}}}]}
+    out = rows(people, weights)
+    student_ages = {int(r["age"]) for r in out if r["role"] == "Student"}
+    other_ages = {int(r["age"]) for r in out if r["role"] != "Student"}
+    assert student_ages <= set(range(17, 25)) and len(student_ages) > 4
+    assert max(other_ages) > 40 and min(other_ages) >= 16      # others keep the form's 16-90 rule
+
+
+def test_one_sided_ranges_scale_points_and_dates(people):
+    weights = yaml.safe_load("""
+_skip_optional: 0
+age: {min: 70}                     # max comes from the form's 16-90 rule
+satisfaction: {min: 4}
+start_date: {min: 2025-01-01, max: 2025-03-31}
+""")
+    out = rows(people, weights, n=150)
+    assert {int(r["age"]) for r in out} <= set(range(70, 91))
+    assert {r["satisfaction"] for r in out} == {"4", "5"}
+    dates = {r["start_date"] for r in out}
+    assert min(dates) >= "2025-01-01" and max(dates) <= "2025-03-31" and len(dates) > 20
+
+
+def test_decimal_range(people):
+    out = rows(people, {"company": {"min": 1.5, "max": 2.5}, "_skip_optional": 0}, n=30)
+    assert all(1.5 <= float(r["company"]) <= 2.5 and "." in r["company"] for r in out)
+
+
+@pytest.mark.parametrize("weights, message", [
+    ({"monthly_income": {"min": 1}}, "list them instead"),
+    ({"satisfaction": {"min": 6}}, "no option"),
+    ({"age": {"min": "abc"}}, "must be numbers"),
+    ({"age": {"min": 30, "max": 20}}, "bigger than max"),
+    ({"start_date": {"min": "2025-13-01"}}, "must be dates"),
+    ({"age": {"min": None}}, "give min, max"),
+])
+def test_range_mistakes(people, weights, message):
+    with pytest.raises(ValueError, match=message):
+        RandomFiller(people, weights)

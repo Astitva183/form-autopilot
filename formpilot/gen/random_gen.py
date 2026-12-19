@@ -16,6 +16,7 @@ weights file::
     year: [1st year, 2nd year]   # only these options, equally likely
     city: [Delhi, Pune, Mumbai]  # text question: pick from a list
     country: India               # always this answer
+    age: {min: 18, max: 30}      # a number (or a date, or scale points) in this range
     nickname: {_skip: 0.8}       # or `nickname: skip` to never answer it
     _rules:                      # cross-field rules, see rules.py
       - when: {role: Student}
@@ -33,7 +34,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 from ..keys import normalize_label
 from ..schema import Field, Form, QType
 from ..validator import Resolver, check_validation
-from .rules import Rule, find_option, parse_rules, yaml_spellings
+from .rules import Rule, as_date, as_number, find_option, parse_rules, yaml_spellings
 
 PRESETS = ("positive", "negative", "neutral", "extreme", "uniform")
 SKIP = "skip"  # weights value: leave this (optional) question empty
@@ -122,6 +123,9 @@ class RandomFiller:
             return self._multi(f, spec)
         if f.is_choice:
             return self._single(f, spec)
+        bounds = _range_of(spec)
+        if bounds is not None:
+            return self._date_in(f, *bounds) if f.type == QType.DATE else self._number_in(f, *bounds)
         given = self._given_value(spec)
         if given is not None:
             return given
@@ -140,6 +144,25 @@ class RandomFiller:
         if _is_skip(spec):
             if f.required:
                 raise ValueError(f"{where}: {f.display_title!r} is required, so it can't be skipped")
+            return
+        bounds = _range_of(spec)
+        if bounds is not None and not (f.multi or f.is_choice):
+            lo, hi = bounds
+            if lo is None and hi is None:
+                raise ValueError(f"{where}: give min, max or both")
+            if f.type == QType.DATE:
+                conv, kind = as_date, "dates (YYYY-MM-DD)"
+            elif f.type in (QType.SHORT, QType.PARAGRAPH):
+                conv, kind = as_number, "numbers"
+            else:
+                raise ValueError(f"{where}: min/max works for number answers, number options and dates, "
+                                 f"not {f.type.label} questions")
+            try:
+                lo_v, hi_v = (None if x is None else conv(x) for x in (lo, hi))
+            except ValueError:
+                raise ValueError(f"{where}: min and max must be {kind}") from None
+            if lo_v is not None and hi_v is not None and lo_v > hi_v:
+                raise ValueError(f"{where}: min is bigger than max")
             return
         if f.multi or f.is_choice:
             self._option_weights(f, spec, where)
@@ -171,6 +194,9 @@ class RandomFiller:
         where = where or f"weights for {f.key}"
         if isinstance(spec, str) and spec in PRESETS:
             return preset_weights(len(choices), spec)
+        bounds = _range_of(spec)
+        if bounds is not None:  # scale points / number options in a range
+            return self._options_in(f, *bounds, where=where)
         if isinstance(spec, list):  # only these options, equally likely
             if not spec:
                 raise ValueError(f"{where}: empty list")
@@ -202,6 +228,27 @@ class RandomFiller:
         if self.scale_preset and f.type in (QType.LINEAR_SCALE, QType.RATING, QType.GRID):
             return preset_weights(len(choices), self.scale_preset)
         return [1.0] * len(choices)
+
+    def _options_in(self, f: Field, lo: Any, hi: Any, where: str) -> List[float]:
+        try:
+            lo_v, hi_v = (None if x is None else as_number(x) for x in (lo, hi))
+        except ValueError:
+            raise ValueError(f"{where}: min and max must be numbers") from None
+        if lo_v is None and hi_v is None:
+            raise ValueError(f"{where}: give min, max or both")
+        w = []
+        for c in f.choices:
+            try:
+                v = as_number(c)
+            except ValueError:
+                w.append(0.0)
+                continue
+            w.append(1.0 if (lo_v is None or v >= lo_v) and (hi_v is None or v <= hi_v) else 0.0)
+        if not any(w):
+            raise ValueError(f"{where}: no option of {f.display_title!r} is between "
+                             f"{lo if lo is not None else '-'} and {hi if hi is not None else '-'} "
+                             f"(options: {', '.join(f.choices)}); for text options list them instead")
+        return w
 
     def _other_weight(self, f: Field, spec: Any) -> float:
         if not f.has_other or not isinstance(spec, dict):
@@ -252,6 +299,17 @@ class RandomFiller:
             d = today - dt.timedelta(days=self.rng.randint(18 * 365, 45 * 365))
         else:
             d = today + dt.timedelta(days=self.rng.randint(-180, 180))
+        return self._with_time(f, d)
+
+    def _date_in(self, f: Field, lo: Any, hi: Any) -> str:
+        """A day between min and max (one side missing: a year from the other)."""
+        lo_d = as_date(lo) if lo is not None else None
+        hi_d = as_date(hi) if hi is not None else None
+        lo_d = lo_d or hi_d - dt.timedelta(days=365)
+        hi_d = hi_d or lo_d + dt.timedelta(days=365)
+        return self._with_time(f, lo_d + dt.timedelta(days=self.rng.randint(0, (hi_d - lo_d).days)))
+
+    def _with_time(self, f: Field, d: dt.date) -> str:
         out = d.isoformat()
         if f.date_has_time:
             out += f" {self.rng.randint(8, 20):02d}:{self.rng.choice([0, 15, 30, 45]):02d}"
@@ -289,10 +347,32 @@ class RandomFiller:
         return candidate  # regex rules we could not satisfy: the validator will say so
 
     def _number(self, f: Field) -> str:
+        return self._pick_number(*self._number_range(f))
+
+    def _number_in(self, f: Field, lo: Any, hi: Any) -> str:
+        """A number between min and max; a missing side comes from the question's rule."""
+        d_lo, d_hi = self._number_range(f)
+        lo = as_number(lo) if lo is not None else None
+        hi = as_number(hi) if hi is not None else None
+        if lo is None:
+            lo = d_lo if d_lo <= hi else hi - 50
+        if hi is None:
+            hi = d_hi if d_hi >= lo else lo + 50
+        return self._pick_number(lo, hi)
+
+    def _pick_number(self, lo: float, hi: float) -> str:
+        if float(lo).is_integer() and float(hi).is_integer():
+            return str(self.rng.randint(int(lo), int(max(lo, hi))))
+        return f"{self.rng.uniform(lo, hi):.2f}"
+
+    def _number_range(self, f: Field) -> tuple:
+        """The usual (min, max) for a number answer, from its validation or its title."""
         v = f.validation
-        a = [x for x in v.args if isinstance(x, (int, float))]
         is_age = bool(re.search(r"\bage\b", normalize_label(f.title)))
         lo, hi = (18, 60) if is_age else (1, 100)
+        if not v or v.kind != "number":
+            return lo, hi
+        a = [x for x in v.args if isinstance(x, (int, float))]
         op = v.op
         if op == "between" and len(a) >= 2:
             lo, hi = a[0], a[1]
@@ -305,12 +385,10 @@ class RandomFiller:
             hi = a[0] - (1 if op == "lt" else 0)
             lo = min(lo, hi - 50)
         elif op == "eq" and a:
-            return str(a[0])
+            lo = hi = a[0]
         elif op == "ne" and a:
             lo, hi = a[0] + 1, a[0] + 50
-        if isinstance(lo, float) or isinstance(hi, float):
-            return f"{self.rng.uniform(lo, hi):.2f}"
-        return str(self.rng.randint(int(lo), int(max(lo, hi))))
+        return lo, hi
 
     def _guess_text(self, f: Field) -> str:
         t = normalize_label(f.title)
@@ -355,6 +433,15 @@ class RandomFiller:
              lambda: fk.sentence(nb_words=r.randint(6, 16))),
             (r"\bpassword\b", lambda: "".join(r.choices(string.ascii_letters + string.digits, k=10))),
         ]
+
+
+def _range_of(spec: Any) -> Optional[tuple]:
+    """(min, max) when the weights value is {min: .., max: ..}, else None."""
+    if isinstance(spec, dict):
+        keys = {str(k) for k in spec if not str(k).startswith("_")}
+        if keys and keys <= {"min", "max"}:
+            return spec.get("min"), spec.get("max")
+    return None
 
 
 def _is_skip(spec: Any) -> bool:

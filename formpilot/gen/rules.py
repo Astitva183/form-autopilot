@@ -8,6 +8,7 @@ response and changes how later questions are answered::
       - when: {role: Student}                 # earlier answer(s) in this response
         then:                                 # replaces the usual weights for these questions
           monthly_income: {No income: 6, Under 25k: 2}
+          age: {min: 17, max: 24}
           company: skip
       - when: {role: [Employed, Retired], age: {min: 40}}
         then: {monthly_income: [25k-75k, Over 75k]}
