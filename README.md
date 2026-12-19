@@ -48,7 +48,7 @@ The same command works in macOS/Linux terminals and in Windows PowerShell. `uv t
 
 - **Try it without installing:** `uvx formpilot fetch URL` (or just `uvx formpilot` for the wizard)
 - **Upgrade:** `uv tool upgrade formpilot` (or `pipx upgrade formpilot`)
-- **A specific version:** `uv tool install formpilot==1.0.1`
+- **A specific version:** `uv tool install formpilot==1.1.0`
 - **Clipboard support:** `uv tool install "formpilot[clipboard]"`
 - **Unreleased changes from GitHub:** `uv tool install git+https://github.com/Astitva183/form-autopilot.git`
 - **Don't have uv?** macOS/Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`. Windows: `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`. uv downloads a suitable Python for you if needed.

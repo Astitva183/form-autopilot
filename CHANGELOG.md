@@ -1,18 +1,22 @@
 # Changelog
 
-## Unreleased
+## v1.1.0 — 2026-12-19
 
+First release on PyPI.
+
+**Install from PyPI**
+- `uv tool install formpilot`, `pipx install formpilot` or `pip install formpilot`; try it with `uvx formpilot`
+- GitHub releases publish to PyPI automatically (Trusted Publishing, no stored token)
+- Package metadata: SPDX license, keywords, Python version classifiers, project links; the source archive includes the test fixtures and examples
+- README images and links work on the PyPI page
+
+**Answers that agree with each other**
 - Cross-field rules in weights files (`_rules` with `when:` / `then:`), so random rows don't contradict themselves: a Student gets a student's income and age, poor service gets poor ratings
 - Weights values: a fixed answer (`country: India`), a list of options (`year: [1st year, 2nd year]`), a range (`age: {min: 18, max: 30}`, scale points, dates) and `skip`
 - YAML `Yes`/`No` (which YAML reads as true/false) now match Yes/No options in weights files
 - New example: `examples/cafe-rules.yaml`
 
-## v1.0.1 — 2026-12-18
-
-- On PyPI: `uv tool install formpilot`, `pipx install formpilot` or `pip install formpilot`; try it with `uvx formpilot`
-- GitHub releases now publish to PyPI automatically (Trusted Publishing, no stored token)
-- Package metadata: SPDX license, keywords, Python version classifiers, project links; the source archive includes the test fixtures and examples
-- README images and links work on the PyPI page
+**Other**
 - CI uses current GitHub Actions versions
 
 ## v1.0.0 — 2026-12-17
