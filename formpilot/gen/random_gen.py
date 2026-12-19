@@ -13,8 +13,13 @@ weights file::
       Other: 0
     satisfaction: positive       # positive | negative | neutral | extreme | uniform
     languages: {Python: 4, Go: 1, _other: 1}   # _other lets it type an "Other" answer
+    year: [1st year, 2nd year]   # only these options, equally likely
     city: [Delhi, Pune, Mumbai]  # text question: pick from a list
-    nickname: {_skip: 0.8}
+    country: India               # always this answer
+    nickname: {_skip: 0.8}       # or `nickname: skip` to never answer it
+    _rules:                      # cross-field rules, see rules.py
+      - when: {role: Student}
+        then: {income: {No income: 5, Under 25k: 1}}
 """
 
 from __future__ import annotations
@@ -27,9 +32,11 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from ..keys import normalize_label
 from ..schema import Field, Form, QType
-from ..validator import Resolver, check_validation, match_option
+from ..validator import Resolver, check_validation
+from .rules import Rule, find_option, parse_rules, yaml_spellings
 
 PRESETS = ("positive", "negative", "neutral", "extreme", "uniform")
+SKIP = "skip"  # weights value: leave this (optional) question empty
 
 
 def preset_weights(n: int, preset: str) -> List[float]:
@@ -63,61 +70,133 @@ class RandomFiller:
         weights = dict(weights or {})
         self.skip_optional = float(weights.pop("_skip_optional", skip_optional))
         self.scale_preset = weights.pop("_scales", None)
+        raw_rules = weights.pop("_rules", None)
         self.weights: Dict[str, Any] = {}
         resolver = Resolver(form) if form else None
         for k, v in weights.items():
-            key = resolver.resolve(k) if resolver else k
+            key = resolver.resolve(str(k)) if resolver else k
             if resolver and key is None:
                 raise ValueError(f"weights: no question matches {k!r}")
             self.weights[key or k] = v
 
+        self.rules: List[Rule] = []
+        self._rules_for: Dict[str, List[Rule]] = {}
+        if raw_rules is not None:
+            if form is None:
+                raise ValueError("_rules need the form")
+            self.rules = parse_rules(form, raw_rules, resolver)
+            for rule in self.rules:
+                for key in rule.then:
+                    self._rules_for.setdefault(key, []).append(rule)
+        if form is not None:  # report mistakes now, not halfway through a run
+            for key, spec in self.weights.items():
+                self._check(form.get_field(key), spec, f"weights for {key}")
+            for rule in self.rules:
+                for key, spec in rule.then.items():
+                    self._check(form.get_field(key), spec, f"_rules rule {rule.number} then {key}")
+
     # -- filler protocol ----------------------------------------------------
-    def wants(self, f: Field) -> bool:
+    def spec_for(self, f: Field, answers: Optional[Dict[str, Any]] = None) -> Any:
+        """The weights for this question, after any rule that matches the answers so far."""
+        spec = self.weights.get(f.key)
+        if answers:
+            for rule in self._rules_for.get(f.key, ()):
+                if rule.matches(answers):
+                    spec = rule.then[f.key]
+        return spec
+
+    def wants(self, f: Field, answers: Optional[Dict[str, Any]] = None) -> bool:
         if f.required:
             return True
-        spec = self.weights.get(f.key)
+        spec = self.spec_for(f, answers)
+        if _is_skip(spec):
+            return False
         skip = spec.get("_skip", self.skip_optional) if isinstance(spec, dict) else self.skip_optional
         return self.rng.random() >= float(skip)
 
-    def value(self, f: Field) -> Any:
-        spec = self.weights.get(f.key)
-        if f.type == QType.EMAIL:
-            return self.faker.email()
+    def value(self, f: Field, answers: Optional[Dict[str, Any]] = None) -> Any:
+        spec = self.spec_for(f, answers)
+        if _is_skip(spec):
+            return None
         if f.multi:
             return self._multi(f, spec)
         if f.is_choice:
             return self._single(f, spec)
+        given = self._given_value(spec)
+        if given is not None:
+            return given
+        if f.type == QType.EMAIL:
+            return self.faker.email()
         if f.type == QType.DATE:
             return self._date(f)
         if f.type == QType.TIME:
             return self._time(f)
         if f.type in (QType.SHORT, QType.PARAGRAPH):
-            if isinstance(spec, list) and spec:
-                return str(self.rng.choice(spec))
             return self._text(f)
         return None
 
-    # -- choices ------------------------------------------------------------
-    def _option_weights(self, f: Field, spec: Any) -> List[float]:
-        choices = f.choices
-        if isinstance(spec, str):
-            return preset_weights(len(choices), spec)
+    # -- checking a weights value -------------------------------------------
+    def _check(self, f: Field, spec: Any, where: str) -> None:
+        if _is_skip(spec):
+            if f.required:
+                raise ValueError(f"{where}: {f.display_title!r} is required, so it can't be skipped")
+            return
+        if f.multi or f.is_choice:
+            self._option_weights(f, spec, where)
+            return
+        if isinstance(spec, list) and not spec:
+            raise ValueError(f"{where}: empty list")
         if isinstance(spec, dict):
-            w = [0.0 if spec else 1.0] * len(choices)
+            values = {k: v for k, v in spec.items() if not str(k).startswith("_")}
+            for k, v in values.items():
+                if not isinstance(v, (int, float)) or isinstance(v, bool) or v < 0:
+                    raise ValueError(f"{where}: weight for {k!r} should be a number, got {v!r}")
+            if values and not any(values.values()):
+                raise ValueError(f"{where}: all weights are 0")
+
+    def _given_value(self, spec: Any) -> Optional[str]:
+        """A fixed answer, a pick from a list, or a weighted pick for a non-choice question."""
+        if spec is None or isinstance(spec, dict) and not any(not str(k).startswith("_") for k in spec):
+            return None
+        if isinstance(spec, list):
+            return _text_of(self.rng.choice(spec))
+        if isinstance(spec, dict):
+            items = [(k, float(w)) for k, w in spec.items() if not str(k).startswith("_")]
+            return _text_of(self.rng.choices([k for k, _ in items], weights=[w for _, w in items], k=1)[0])
+        return _text_of(spec)
+
+    # -- choices ------------------------------------------------------------
+    def _option_weights(self, f: Field, spec: Any, where: str = "") -> List[float]:
+        choices = f.choices
+        where = where or f"weights for {f.key}"
+        if isinstance(spec, str) and spec in PRESETS:
+            return preset_weights(len(choices), spec)
+        if isinstance(spec, list):  # only these options, equally likely
+            if not spec:
+                raise ValueError(f"{where}: empty list")
+            spec = {name: 1 for name in spec}
+        elif spec is not None and not isinstance(spec, dict):  # one fixed option
+            spec = {spec: 1}
+        if isinstance(spec, dict):
+            w = [0.0] * len(choices)
             unknown = []
             for name, weight in spec.items():
                 if str(name).startswith("_"):
                     continue
-                opt, _ = match_option(f, str(name))
+                opt = find_option(f, name)
                 if opt is None:
                     if str(name).lower() == "other" and f.has_other:
                         continue
-                    unknown.append(name)
+                    unknown.append(str(name))
                     continue
+                if not isinstance(weight, (int, float)) or isinstance(weight, bool) or weight < 0:
+                    raise ValueError(f"{where}: weight for {name!r} should be a number, got {weight!r}")
                 w[choices.index(opt)] = float(weight)
             if unknown:
-                raise ValueError(f"weights for {f.key}: {unknown} not in options {choices}")
-            if not any(w):  # only _skip etc. given
+                hint = f"; presets: {', '.join(PRESETS)}" if f.type in (QType.LINEAR_SCALE, QType.RATING, QType.GRID) else ""
+                raise ValueError(f"{where}: {', '.join(map(repr, unknown))} not in options "
+                                 f"({', '.join(choices)}){hint}")
+            if not any(w) and not self._other_weight(f, spec):  # only _skip etc. given
                 w = [1.0] * len(choices)
             return w
         if self.scale_preset and f.type in (QType.LINEAR_SCALE, QType.RATING, QType.GRID):
@@ -128,7 +207,7 @@ class RandomFiller:
         if not f.has_other or not isinstance(spec, dict):
             return 0.0
         for name in ("_other", "Other", "other"):
-            if name in spec:
+            if name in spec and find_option(f, name) is None:
                 return float(spec[name])
         return 0.0
 
@@ -276,6 +355,14 @@ class RandomFiller:
              lambda: fk.sentence(nb_words=r.randint(6, 16))),
             (r"\bpassword\b", lambda: "".join(r.choices(string.ascii_letters + string.digits, k=10))),
         ]
+
+
+def _is_skip(spec: Any) -> bool:
+    return isinstance(spec, str) and spec.strip().lower() == SKIP
+
+
+def _text_of(v: Any) -> str:
+    return yaml_spellings(v)[0]
 
 
 def random_rows(form: Form, n: int, filler: RandomFiller) -> List[Dict[str, Any]]:

@@ -23,8 +23,9 @@ MULTI_SPLIT = re.compile(r"\s*[;|\n]\s*")
 
 
 class Filler(Protocol):  # implemented by gen.random_gen.RandomFiller
-    def wants(self, f: Field) -> bool: ...
-    def value(self, f: Field) -> Any: ...
+    # answers: what this response has answered so far (for cross-field rules)
+    def wants(self, f: Field, answers: Optional[Dict[str, Any]] = None) -> bool: ...
+    def value(self, f: Field, answers: Optional[Dict[str, Any]] = None) -> Any: ...
 
 
 @dataclass
@@ -379,11 +380,11 @@ def validate_row(form: Form, row: Dict[str, Any], index: int = 0, *,
                     res.issues.append(Issue("error", f.key, f"required {f.type.label} can't be sent without signing in"))
                 continue
             fill_blank = filler is not None and getattr(filler, "fill_blanks", True)
-            if raw == RANDOM or (_blank(raw) and fill_blank and filler.wants(f)):
+            if raw == RANDOM or (_blank(raw) and fill_blank and filler.wants(f, res.answers)):
                 if filler is None:
                     res.issues.append(Issue("error", f.key, "{{random}} used but no random filler available"))
                     continue
-                raw = filler.value(f)
+                raw = filler.value(f, res.answers)
             if _blank(raw):
                 if f.required:
                     res.issues.append(Issue("error", f.key, "required, but no answer"))
