@@ -113,3 +113,17 @@ def test_excel_csv_cp1252_and_semicolons(tmp_path):
     p = tmp_path / "excel.csv"
     p.write_bytes("Name;City\r\nJosé;São Paulo\r\n".encode("cp1252"))
     assert load_rows(str(p)) == [{"Name": "José", "City": "São Paulo"}]
+
+
+def test_csv_cells_keep_line_breaks_and_commas(tmp_path):
+    rows = [{"story": "line one\nline two", "where": "Pune, India", "langs": ["Go", "Rust"]},
+            {"story": "plain", "where": "x", "langs": None}]
+    for name in ("out.csv", "out.tsv"):
+        save_rows(str(tmp_path / name), rows)
+        back = load_rows(str(tmp_path / name))
+        assert back[0] == {"story": "line one\nline two", "where": "Pune, India", "langs": "Go; Rust"}
+        assert back[1] == {"story": "plain", "where": "x", "langs": None}
+    # Excel writes CRLF line ends and keeps a bare LF inside a quoted cell (Alt+Enter)
+    p = tmp_path / "excel.csv"
+    p.write_bytes(b'Name;Notes\r\nAnn;"first\nsecond"\r\nBo;ok\r\n')
+    assert load_rows(str(p)) == [{"Name": "Ann", "Notes": "first\nsecond"}, {"Name": "Bo", "Notes": "ok"}]

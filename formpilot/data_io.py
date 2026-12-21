@@ -9,6 +9,7 @@ and are ignored.
 from __future__ import annotations
 
 import csv
+import io
 import json
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
@@ -53,12 +54,12 @@ def parse_text(text: str, fmt: str = "json", src: str = "<text>") -> List[Row]:
 
         return _rows_from_obj(yaml.safe_load(text), src)
     if fmt in ("csv", "tsv"):
-        lines = text.splitlines()
         delim = "\t" if fmt == "tsv" else ","
-        header = lines[0] if lines else ""
+        header = text.split("\n", 1)[0]
         if fmt == "csv" and "," not in header and ";" in header:
             delim = ";"  # Excel in many European locales
-        reader = csv.DictReader(lines, delimiter=delim)
+        # read from a stream, not a list of lines: a quoted cell can span lines (Alt+Enter in Excel)
+        reader = csv.DictReader(io.StringIO(text, newline=""), delimiter=delim)
         return [{k.strip(): (v if v != "" else None) for k, v in r.items() if k} for r in reader]
     raise DataError(f"{src}: unsupported format {fmt!r} (use .json, .jsonl, .yaml, .csv or .tsv)")
 
