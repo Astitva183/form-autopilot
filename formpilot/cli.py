@@ -12,7 +12,7 @@ from . import __version__, envfile, store
 from .data_io import DataError, load_rows, load_yaml, save_rows
 from .display import console, err, form_markdown, form_overview, issues_table, show_answers, show_body
 from .fetcher import FormError
-from .gen.ai_api import PROVIDERS, AIError, generate as ai_generate, resolve_config
+from .gen.ai_api import PROVIDERS, AIError, AIStopped, generate as ai_generate, resolve_config
 from .gen.ai_prompt import build_prompt
 from .gen.random_gen import RandomFiller, random_rows
 from .payload import prefill_link
@@ -232,6 +232,7 @@ def generate(
     """Generate a validated data file, with the random generator or an AI API."""
     with errors():
         form = get_form(form_ref)
+        stopped = None
         if mode == "random":
             filler = make_filler(form, weights, seed, locale, skip_optional)
             rows = random_rows(form, n, filler)
@@ -242,8 +243,13 @@ def generate(
                 def progress(batch: int, ok: int, bad: int) -> None:
                     status.update(f"Asking the AI… batch {batch}: {ok}/{n} valid, {bad} rejected")
 
-                results, rejected = ai_generate(form, n, cfg, persona=persona, instructions=instructions,
-                                                batch_size=batch_size, skip_optional=skip_optional, on_batch=progress)
+                try:
+                    results, rejected = ai_generate(
+                        form, n, cfg, persona=persona, instructions=instructions, batch_size=batch_size,
+                        skip_optional=skip_optional, on_batch=progress,
+                        on_retry=lambda msg: status.update(f"Asking the AI… {msg}"))
+                except AIStopped as e:  # keep what we got before the API gave up
+                    results, rejected, stopped = e.results, e.rejected, e
             rows = [r.answers for r in results]
             if rejected:
                 err.print(f"[yellow]{rejected} AI response(s) were invalid or duplicates and were dropped[/yellow]")
@@ -253,6 +259,9 @@ def generate(
             raise ValueError("--mode must be random or ai")
         save_rows(str(out), rows, form)
         console.print(f"[green]{len(rows)} response(s) saved to {out}[/green]")
+        if stopped:
+            err.print(f"[red]error:[/red] the API stopped after {len(rows)} of {n}: {stopped}")
+            raise typer.Exit(1)
         console.print(f"[dim]Next: formpilot submit {form_ref} --data {out} --dry-run[/dim]")
 
 

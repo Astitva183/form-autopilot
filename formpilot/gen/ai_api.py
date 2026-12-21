@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -30,6 +31,30 @@ PROVIDERS: Dict[str, Tuple[str, str, Optional[str]]] = {
 
 class AIError(Exception):
     pass
+
+
+class AIStopped(AIError):
+    """The API failed partway through; ``results`` holds the valid responses collected before."""
+
+    def __init__(self, message: str, results: List[RowResult], rejected: int):
+        super().__init__(message)
+        self.results = results
+        self.rejected = rejected
+
+
+RETRY_STATUS = (429, 500, 502, 503, 504)
+# the connection dropped mid-request; worth another try (unlike "can't connect" or a timeout)
+RETRY_ERRORS = (httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError)
+MAX_WAIT = 60.0
+
+
+def _wait_time(r: Optional[httpx.Response], attempt: int) -> float:
+    if r is not None and r.status_code == 429:
+        try:
+            return min(MAX_WAIT, max(0.0, float(r.headers.get("retry-after", ""))))
+        except ValueError:
+            return min(MAX_WAIT, 10.0 * (attempt + 1))  # per-minute limits: 10s, 20s, 30s
+    return 2.0 * 2 ** attempt  # server or connection hiccup: 2s, 4s, 8s
 
 
 @dataclass
@@ -65,7 +90,34 @@ def resolve_config(provider: Optional[str] = None, base_url: Optional[str] = Non
     return AIConfig(base_url=base.rstrip("/"), model=mdl, api_key=key, temperature=temperature)
 
 
-def chat(cfg: AIConfig, messages: List[Dict[str, str]], http: Optional[httpx.Client] = None) -> str:
+def _post(http: httpx.Client, url: str, body: Dict[str, Any], headers: Dict[str, str], retries: int,
+          on_retry: Optional[Callable[[str], None]]) -> httpx.Response:
+    """POST, retrying rate limits, server errors and dropped connections."""
+    for attempt in range(retries + 1):
+        r: Optional[httpx.Response] = None
+        try:
+            r = http.post(url, json=body, headers=headers)
+        except RETRY_ERRORS as e:
+            problem = f"connection dropped ({e.__class__.__name__})"
+            if attempt == retries:
+                raise AIError(f"could not reach {url}: {problem}") from e
+        except httpx.HTTPError as e:
+            raise AIError(f"could not reach {url}: {e}") from e
+        else:
+            if r.status_code not in RETRY_STATUS or attempt == retries:
+                return r
+            if r.status_code == 429 and "insufficient_quota" in r.text:
+                return r  # out of credits: waiting won't help
+            problem = "rate limited" if r.status_code == 429 else f"server error {r.status_code}"
+        wait = _wait_time(r, attempt)
+        if on_retry:
+            on_retry(f"{problem}; retrying in {wait:g}s ({attempt + 1}/{retries})")
+        time.sleep(wait)
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
+def chat(cfg: AIConfig, messages: List[Dict[str, str]], http: Optional[httpx.Client] = None, *,
+         retries: int = 3, on_retry: Optional[Callable[[str], None]] = None) -> str:
     own = http is None
     http = http or httpx.Client(timeout=cfg.timeout)
     headers = {"Content-Type": "application/json"}
@@ -75,16 +127,17 @@ def chat(cfg: AIConfig, messages: List[Dict[str, str]], http: Optional[httpx.Cli
     try:
         for use_json in ([True, False] if cfg.json_mode else [False]):
             body = dict(payload, response_format={"type": "json_object"}) if use_json else payload
-            try:
-                r = http.post(f"{cfg.base_url}/chat/completions", json=body, headers=headers)
-            except httpx.HTTPError as e:
-                raise AIError(f"could not reach {cfg.base_url}: {e}") from e
+            r = _post(http, f"{cfg.base_url}/chat/completions", body, headers, retries, on_retry)
             if r.status_code == 400 and use_json and "response_format" in r.text:
                 cfg.json_mode = False  # this server does not support JSON mode; ask plainly
                 continue
             if r.status_code >= 400:
                 detail = r.text[:400].replace("\n", " ")
-                hint = " (check --model)" if r.status_code in (400, 404) else ""
+                hint = {400: " (check --model)", 404: " (check --model)", 401: " (check the API key)",
+                        403: " (check the API key)"}.get(r.status_code, "")
+                if r.status_code == 429:
+                    hint = (" (out of credits: check billing)" if "insufficient_quota" in r.text
+                            else " (rate limited: try again later or use a smaller -n)")
                 raise AIError(f"API error {r.status_code}{hint}: {detail}")
             try:
                 return r.json()["choices"][0]["message"]["content"] or ""
@@ -105,12 +158,29 @@ def _sample_answers(form: Form, rows: List[Dict[str, Any]], rng: random.Random, 
 def generate(form: Form, n: int, cfg: AIConfig, *, persona: Optional[str] = None,
              instructions: Optional[str] = None, batch_size: int = 10, skip_optional: float = 0.25,
              max_rounds: Optional[int] = None, http: Optional[httpx.Client] = None,
-             on_batch: Optional[Callable[[int, int, int], None]] = None) -> Tuple[List[RowResult], int]:
+             on_batch: Optional[Callable[[int, int, int], None]] = None,
+             on_retry: Optional[Callable[[str], None]] = None) -> Tuple[List[RowResult], int]:
     """Ask the model for n responses in batches. Returns (valid results, rejected count).
 
     Rows that fail validation are dropped and asked for again in later batches.
-    on_batch(batch number, valid so far, rejected so far) reports progress.
+    on_batch(batch number, valid so far, rejected so far) reports progress;
+    on_retry(message) says when a request is retried. If the API fails after
+    some responses were collected, AIStopped carries them.
     """
+    own = http is None
+    http = http or httpx.Client(timeout=cfg.timeout)  # one connection for every batch
+    try:
+        return _generate(form, n, cfg, persona, instructions, batch_size, skip_optional, max_rounds, http,
+                         on_batch, on_retry)
+    finally:
+        if own:
+            http.close()
+
+
+def _generate(form: Form, n: int, cfg: AIConfig, persona: Optional[str], instructions: Optional[str],
+              batch_size: int, skip_optional: float, max_rounds: Optional[int], http: httpx.Client,
+              on_batch: Optional[Callable[[int, int, int], None]],
+              on_retry: Optional[Callable[[str], None]]) -> Tuple[List[RowResult], int]:
     rng = random.Random()
     max_rounds = max_rounds or (-(-n // batch_size) + 3)
     valid: List[RowResult] = []
@@ -124,7 +194,13 @@ def generate(form: Form, n: int, cfg: AIConfig, *, persona: Optional[str] = None
         k = min(batch_size, need)
         prompt = build_prompt(form, k, persona, instructions, skip_optional,
                               avoid=_sample_answers(form, rows_ok, rng))
-        text = chat(cfg, [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}], http)
+        try:
+            text = chat(cfg, [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}], http,
+                        on_retry=on_retry)
+        except AIError as e:
+            if valid:
+                raise AIStopped(str(e), valid, rejected) from e
+            raise
         try:
             rows = extract_rows(text)
         except ValueError:

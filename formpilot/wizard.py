@@ -14,7 +14,7 @@ from .cli import get_form, make_filler, prepare, summary, write_template
 from .data_io import DataError, load_rows, save_rows
 from .display import console, err, issues_table, show_answers
 from .fetcher import FormError
-from .gen.ai_api import PROVIDERS, AIError, generate as ai_generate, resolve_config
+from .gen.ai_api import PROVIDERS, AIError, AIStopped, generate as ai_generate, resolve_config
 from .gen.ai_prompt import build_prompt
 from .gen.random_gen import random_rows
 from .payload import prefill_link
@@ -140,13 +140,20 @@ def _flow(form: Form, form_ref: str, action: str) -> None:
         persona = _ask(questionary.text("Who is answering? (optional, e.g. 'nurses in Kerala')")) or None
         extra = _ask(questionary.text("Extra instructions? (optional)")) or None
         out = _path("Save to:", "responses.json")
+        stopped = None
         with err.status("Asking the AI…") as status:
-            results, rejected = ai_generate(form, n, cfg, persona=persona, instructions=extra,
-                                            on_batch=lambda b, ok, bad: status.update(
-                                                f"Asking the AI… batch {b}: {ok}/{n} valid, {bad} rejected"))
+            try:
+                results, rejected = ai_generate(
+                    form, n, cfg, persona=persona, instructions=extra,
+                    on_batch=lambda b, ok, bad: status.update(f"Asking the AI… batch {b}: {ok}/{n} valid, {bad} rejected"),
+                    on_retry=lambda msg: status.update(f"Asking the AI… {msg}"))
+            except AIStopped as e:  # keep what we got before the API gave up
+                results, rejected, stopped = e.results, e.rejected, e
         save_rows(out, [r.answers for r in results], form)
         console.print(f"[green]{len(results)} response(s) saved to {out}[/green]"
                       + (f" ({rejected} rejected)" if rejected else ""))
+        if stopped:
+            err.print(f"[yellow]the API stopped after {len(results)} of {n}: {stopped}[/yellow]")
         if results and _ask(questionary.confirm("Submit them now?", default=False)):
             _send(form, results, Path(out).stem)
 
