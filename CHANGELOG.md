@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Random generation is about 3x faster
+- AI generation retries rate limits and server errors, and saves the responses it already has if the API fails partway
+- Clear one-line errors instead of tracebacks: YAML typos (with the line number), missing or wrong files, a mistyped form path, a bad `--delay`
+- Fixed: CSV cells with line breaks lost the break when read back
+- `forms.gle` links pasted without `https://` work; `fetch --md` and `links -o` create missing folders
+
 ## v1.1.0 — 2026-12-19
 
 First release on PyPI.
