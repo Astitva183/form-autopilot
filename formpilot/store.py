@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from .fetcher import NetworkError
+from .fetcher import FormError, NetworkError
 from .schema import Form
 
 
@@ -32,12 +32,27 @@ def save_form(form: Form, path: Optional[Path] = None) -> Path:
 
 
 def load_form_file(path: str) -> Form:
-    return Form.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
+    hint = "save one with: formpilot fetch FORM_LINK --json form.json"
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise FormError(f"{path} is not a form schema ({hint})") from None
+    if not isinstance(data, dict) or "form_id" not in data or "pages" not in data:
+        raise FormError(f"{path} is not a form schema; it looks like a different kind of file ({hint})")
+    try:
+        return Form.from_dict(data)
+    except (KeyError, TypeError, ValueError, IndexError) as e:
+        raise FormError(f"{path}: damaged form schema ({e}); {hint}") from None
 
 
 def load_cached(form_id: str) -> Optional[Form]:
     p = cache_path(form_id)
-    return load_form_file(str(p)) if p.exists() else None
+    if not p.exists():
+        return None
+    try:
+        return load_form_file(str(p))
+    except FormError:  # damaged cache: ignore it, the next fetch rewrites it
+        return None
 
 
 def run_log_path(form: Form, label: str) -> Path:
@@ -83,8 +98,13 @@ def load_form(ref: str, *, use_cache_on_error: bool = True) -> Tuple[Form, Optio
     from .fetcher import form_id_from_url
     from .parser import fetch_form
 
-    if not ref.startswith("http") and Path(ref).is_file():
+    is_link = ref.startswith(("http://", "https://"))
+    if not is_link and Path(ref).is_file():
         return load_form_file(ref), None, "file"
+    if not is_link:
+        if not any(host in ref for host in ("forms.gle/", "docs.google.com/")):
+            raise FormError(f"{ref!r} is not a form link, and there is no such file")
+        ref = "https://" + ref  # link pasted without https://
     try:
         form = fetch_form(ref)
     except NetworkError:

@@ -74,3 +74,43 @@ def test_cli_generate_validate_submit_dry_run(tmp_path, demo_all, monkeypatch):
     assert "where" in t["_fields"] and t["responses"][0]["place"] == []
     r = runner.invoke(app, ["links", form_ref, "--random", "-n", "2"])
     assert r.exit_code == 0 and r.output.count("usp=pp_url") == 2
+
+
+def test_mistakes_give_one_line_errors(tmp_path, demo_all, monkeypatch):
+    monkeypatch.setenv("FORMPILOT_HOME", str(tmp_path / ".fp"))
+    form_ref = _schema(tmp_path, demo_all)
+    bad_yaml = tmp_path / "bad.yaml"
+    bad_yaml.write_text("_rules:\n  - when: {a: b\n", encoding="utf-8")
+    answers = tmp_path / "answers.json"
+    answers.write_text('{"responses": [{"a": 1}]}', encoding="utf-8")
+    out = str(tmp_path / "o.csv")
+    cases = [
+        (["generate", form_ref, "-o", out, "--weights", str(bad_yaml)], "line 3: not valid YAML"),
+        (["generate", form_ref, "-o", out, "--weights", str(tmp_path / "nope.yaml")], "weights file not found"),
+        (["validate", form_ref, str(bad_yaml.with_suffix(".yaml"))], "not valid YAML"),
+        (["validate", form_ref, str(tmp_path)], "is a folder"),
+        (["submit", form_ref, "--random", "--dry-run", "--delay", "abc"], "bad delay 'abc'"),
+        (["fetch", str(answers)], "is not a form schema"),
+        (["fetch", str(tmp_path / "typo.json")], "not a form link, and there is no such file"),
+    ]
+    for args, message in cases:
+        r = runner.invoke(app, args, env={"COLUMNS": "300"})
+        assert r.exit_code == 1, (args, r.output)
+        assert message in r.output and "Traceback" not in r.output, (args, r.output)
+    profile = tmp_path / "profile.yaml"
+    profile.write_text("name: [unclosed\n", encoding="utf-8")
+    r = runner.invoke(app, ["profile", "show"], env={"FORMPILOT_PROFILE": str(profile), "COLUMNS": "300"})
+    assert r.exit_code == 1 and "not valid YAML" in r.output, r.output
+
+
+def test_outputs_create_their_folder_and_bad_cache_is_ignored(tmp_path, demo_all, monkeypatch):
+    monkeypatch.setenv("FORMPILOT_HOME", str(tmp_path / ".fp"))
+    form_ref = _schema(tmp_path, demo_all)
+    r = runner.invoke(app, ["fetch", form_ref, "--md", str(tmp_path / "new" / "form.md")])
+    assert r.exit_code == 0 and (tmp_path / "new" / "form.md").exists(), r.output
+    r = runner.invoke(app, ["links", form_ref, "--random", "-o", str(tmp_path / "more" / "links.txt")])
+    assert r.exit_code == 0 and (tmp_path / "more" / "links.txt").exists(), r.output
+    cache = store.cache_path(demo_all.form_id)
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text("{broken", encoding="utf-8")
+    assert store.load_cached(demo_all.form_id) is None

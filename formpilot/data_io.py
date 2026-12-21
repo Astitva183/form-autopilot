@@ -23,6 +23,19 @@ class DataError(Exception):
     pass
 
 
+def load_yaml(text: str, src: str) -> Any:
+    """yaml.safe_load, with a one-line error that names the file and line."""
+    import yaml
+
+    try:
+        return yaml.safe_load(text)
+    except yaml.YAMLError as e:
+        mark = getattr(e, "problem_mark", None)
+        where = f" line {mark.line + 1}" if mark is not None else ""
+        what = getattr(e, "problem", None) or str(e).splitlines()[0]
+        raise DataError(f"{src}{where}: not valid YAML ({what})") from None
+
+
 def _rows_from_obj(obj: Any, src: str) -> List[Row]:
     if isinstance(obj, dict) and "responses" in obj:
         obj = obj["responses"]
@@ -50,9 +63,7 @@ def parse_text(text: str, fmt: str = "json", src: str = "<text>") -> List[Row]:
                     raise DataError(f"{src}:{n}: invalid JSON ({e})") from e
         return _rows_from_obj(rows, src)
     if fmt in ("yaml", "yml"):
-        import yaml
-
-        return _rows_from_obj(yaml.safe_load(text), src)
+        return _rows_from_obj(load_yaml(text, src), src)
     if fmt in ("csv", "tsv"):
         delim = "\t" if fmt == "tsv" else ","
         header = text.split("\n", 1)[0]
@@ -68,6 +79,8 @@ def load_rows(path: str) -> List[Row]:
     p = Path(path)
     if not p.exists():
         raise DataError(f"file not found: {path}")
+    if p.is_dir():
+        raise DataError(f"{path} is a folder; give the answers file inside it")
     raw = p.read_bytes()
     try:
         text = raw.decode("utf-8-sig")

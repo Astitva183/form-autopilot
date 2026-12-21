@@ -38,13 +38,14 @@ class SubmitResult:
 def parse_delay(spec: str) -> Tuple[float, float]:
     """"2-6" -> (2, 6); "3" -> (3, 3)."""
     spec = str(spec).strip()
-    if "-" in spec:
-        lo, hi = spec.split("-", 1)
-        lo_f, hi_f = float(lo), float(hi)
-    else:
-        lo_f = hi_f = float(spec)
+    try:
+        lo, _, hi = spec.partition("-")
+        lo_f = float(lo)
+        hi_f = float(hi) if hi else lo_f
+    except ValueError:
+        lo_f, hi_f = -1.0, -1.0
     if lo_f < 0 or hi_f < lo_f:
-        raise ValueError(f"bad delay {spec!r}: use SECONDS or MIN-MAX")
+        raise ValueError(f"bad delay {spec!r}: use SECONDS or MIN-MAX, e.g. 2 or 2-6")
     return lo_f, hi_f
 
 

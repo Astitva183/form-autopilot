@@ -9,7 +9,7 @@ from typing import Any, Dict, Iterator, List, Optional
 import typer
 
 from . import __version__, envfile, store
-from .data_io import DataError, load_rows, save_rows
+from .data_io import DataError, load_rows, load_yaml, save_rows
 from .display import console, err, form_markdown, form_overview, issues_table, show_answers, show_body
 from .fetcher import FormError
 from .gen.ai_api import PROVIDERS, AIError, generate as ai_generate, resolve_config
@@ -41,6 +41,10 @@ def errors() -> Iterator[None]:
     except (FormError, DataError, AIError, TemplateError, ValueError) as e:
         err.print(f"[red]error:[/red] {e}")
         raise typer.Exit(1)
+    except OSError as e:  # missing folder for an output file, no permission, disk full...
+        what = e.strerror or str(e)
+        err.print(f"[red]error:[/red] {what}" + (f": {e.filename}" if e.filename else ""))
+        raise typer.Exit(1)
     except KeyboardInterrupt:
         err.print("[yellow]cancelled[/yellow]")
         raise typer.Exit(130)
@@ -63,9 +67,10 @@ def get_form(ref: str, show: bool = False) -> Form:
 def load_weights(path: Optional[str]) -> Dict[str, Any]:
     if not path:
         return {}
-    import yaml
-
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    p = Path(path)
+    if not p.is_file():
+        raise DataError(f"{path} is a folder, not a weights file" if p.is_dir() else f"weights file not found: {path}")
+    data = load_yaml(p.read_text(encoding="utf-8"), path) or {}
     if not isinstance(data, dict):
         raise DataError(f"{path}: expected key: value pairs")
     return data
@@ -135,6 +140,7 @@ def fetch(
             store.save_form(form, json_out)
             console.print(f"[green]schema saved to {json_out}[/green]")
         if md_out:
+            md_out.parent.mkdir(parents=True, exist_ok=True)
             md_out.write_text(form_markdown(form), encoding="utf-8")
             console.print(f"[green]markdown saved to {md_out}[/green]")
         console.print("[dim]Next: `formpilot template FORM -o answers.json`, `formpilot prompt FORM`, "
@@ -382,6 +388,7 @@ def links(
             issues_table([r for r in results if not r.ok], show_fixed=False)
         urls = [prefill_link(form, r) for r in results if r.ok]
         if out:
+            out.parent.mkdir(parents=True, exist_ok=True)
             out.write_text("\n".join(urls) + "\n", encoding="utf-8")
             console.print(f"[green]{len(urls)} link(s) written to {out}[/green]")
         else:
