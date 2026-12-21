@@ -73,6 +73,9 @@ class RandomFiller:
         self.scale_preset = weights.pop("_scales", None)
         raw_rules = weights.pop("_rules", None)
         self.weights: Dict[str, Any] = {}
+        # (field key, id of its weights value) -> (option weights, "Other" weight). Weights
+        # values never change after loading, so each one is matched to options only once.
+        self._option_cache: Dict[tuple, tuple] = {}
         resolver = Resolver(form) if form else None
         for k, v in weights.items():
             key = resolver.resolve(str(k)) if resolver else k
@@ -261,17 +264,23 @@ class RandomFiller:
     def _other_text(self) -> str:
         return self.faker.word().capitalize()
 
+    def _weights_and_other(self, f: Field, spec: Any) -> tuple:
+        key = (f.key, id(spec))
+        hit = self._option_cache.get(key)
+        if hit is None:
+            hit = self._option_cache[key] = (self._option_weights(f, spec), self._other_weight(f, spec))
+        return hit
+
     def _single(self, f: Field, spec: Any) -> Any:
         choices = f.choices
-        w = self._option_weights(f, spec)
-        ow = self._other_weight(f, spec)
+        w, ow = self._weights_and_other(f, spec)
         if not choices or (ow and self.rng.random() < ow / (ow + sum(w))):
             return self._other_text()
         return self.rng.choices(choices, weights=w, k=1)[0]
 
     def _multi(self, f: Field, spec: Any) -> List[str]:
         choices = f.choices
-        w = self._option_weights(f, spec)
+        w, ow = self._weights_and_other(f, spec)
         lo, hi = 1, max(1, len(choices))
         v = f.validation
         if v and v.kind == "checkbox" and v.args:
@@ -279,7 +288,7 @@ class RandomFiller:
             lo, hi = {"at_least": (n, max(n, hi)), "at_most": (1, n), "exactly": (n, n)}.get(v.op, (lo, hi))
         k = self.rng.randint(lo, min(hi, len(choices))) if choices else 0
         picked = self._weighted_sample(choices, w, k)
-        if self._other_weight(f, spec) and self.rng.random() < 0.3:
+        if ow and self.rng.random() < 0.3:
             picked.append(self._other_text())
         return [c for c in choices if c in picked] + [p for p in picked if p not in choices]
 
@@ -454,10 +463,12 @@ def _text_of(v: Any) -> str:
 
 def random_rows(form: Form, n: int, filler: RandomFiller) -> List[Dict[str, Any]]:
     """Generate n complete rows (branch-aware) using validate_row's page walk."""
+    from ..templating import Context
     from ..validator import validate_row
 
+    resolver = Resolver(form)  # built once, not once per row
     rows = []
     for i in range(n):
-        res = validate_row(form, {}, i, filler=filler)
-        rows.append(res.answers)
+        ctx = Context(index=i, rng=filler.rng, faker=filler.faker)
+        rows.append(validate_row(form, {}, i, filler=filler, ctx=ctx, resolver=resolver).answers)
     return rows

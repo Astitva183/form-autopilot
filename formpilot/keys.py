@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from functools import lru_cache
 from typing import Optional, Set
 
 MAX_LEN = 40
@@ -43,7 +44,15 @@ class KeyMaker:
         return key
 
 
+_NOT_ALNUM = re.compile(r"[^a-z0-9]+")
+
+
 def normalize_label(text: str) -> str:
     """Loose form of a label for matching: lower case, letters and digits only."""
-    text = unicodedata.normalize("NFKD", str(text)).encode("ascii", "ignore").decode("ascii")
-    return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+    return _normalize(str(text))
+
+
+@lru_cache(maxsize=4096)  # the same titles and options are compared over and over
+def _normalize(text: str) -> str:
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    return _NOT_ALNUM.sub(" ", text.lower()).strip()
