@@ -16,7 +16,7 @@ import yaml
 
 from .keys import normalize_label
 from .schema import Form, QType
-from .validator import match_option
+from .validator import match_option, normalize
 
 ALIASES: Dict[str, list] = {
     "name": ["name", "full name", "your name", "student name", "candidate name", "applicant name"],
@@ -122,7 +122,10 @@ def map_profile(form: Form, profile: Dict[str, Any]) -> Dict[str, Any]:
         if best is None:
             continue
         value = profile[best]
-        if f.is_choice and not f.multi:
+        if f.multi:
+            if any(i.level == "error" for i in normalize(f, value)[1]):
+                continue
+        elif f.is_choice:
             opt, _ = match_option(f, str(value))
             if opt is None and not f.has_other:
                 continue

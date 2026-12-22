@@ -2,11 +2,40 @@
 
 ## Unreleased
 
-- Random generation is about 3x faster
-- AI generation retries rate limits and server errors, and saves the responses it already has if the API fails partway
-- Clear one-line errors instead of tracebacks: YAML typos (with the line number), missing or wrong files, a mistyped form path, a bad `--delay`
-- Fixed: CSV cells with line breaks lost the break when read back
-- `forms.gle` links pasted without `https://` work; `fetch --md` and `links -o` create missing folders
+A full review of the code.
+
+**Answers are never changed behind your back**
+- A different answer is no longer taken for a typo: Tuesday / Thursday, Satisfied / Unsatisfied, 10-30 / 10-20, Ireland / Iceland, O+ / O-. Real typos ("Cofee") are still fixed
+- YAML files keep values as typed: `+919876543210`, `010203`, `14:05` and `Yes` used to become other values
+- CSV: rows with shifted cells and two columns with the same name are errors; empty Excel rows are ignored; comma-separated checkbox cells (Google Sheets) work; line breaks in cells are kept
+- A mistyped placeholder such as `{{today+1}}` is an error instead of being sent as text
+- A saved profile no longer answers "Father's name", "Company name" or "Emergency contact number" with your details
+- Question titles in any script (Hindi, Japanese, Arabic...) can be used as columns
+
+**Sending**
+- A response whose reply got lost is marked `unsure` instead of being sent again, which could create duplicates
+- A form that closes or asks for sign-in partway stops the run; those rows used to be counted as sent
+- `--resume` recognises rows by content, so an edited or reordered file doesn't skip rows that were never sent
+- Ctrl+C is logged and says how to continue; forms whose branches loop forever are reported
+
+**Random answers**
+- `Other` works as a fixed answer or in a list, and counts towards "select exactly N"
+- Texts for pattern rules like `[A-Z]{2}\d{4}`, grids limited to one answer per column, sensible numbers for "at most 10" and narrow ranges
+- `generate` lists the questions random answers can't fill
+
+**AI mode**
+- Current default models: the old Groq default was shut down in August 2026, and OpenAI, Gemini and DeepSeek replaced theirs
+- `--provider` beats the settings in `.env`, and a provider's key is only sent to that provider. **Changed:** a custom `--base-url` now needs `FORMPILOT_API_KEY` or `--api-key`; `OPENAI_API_KEY` is no longer used for it
+- Rate limits and server errors are retried, finished batches are kept when the API fails or you press Ctrl+C, and cut-off replies keep their complete rows
+- Equal answers to forms without text questions are no longer dropped as duplicates
+
+**Everything else**
+- Text in square brackets ("Phone [optional]") is shown and no longer crashes the display
+- One-line errors instead of tracebacks; impossible options such as `-n -5` are refused; missing output folders are created
+- The wizard survives file errors, asks before replacing a file and refreshes the form
+- Editor links are turned into the public link; `forms.gle` links work without `https://`
+- `fetch` also reports changed rules, branching and "Other"; `links` accepts `--weights`, `--locale` and `--skip-optional`
+- Random generation is about 3x faster, checking data about 40% faster
 
 ## v1.1.0 — 2026-12-19
 

@@ -34,6 +34,9 @@ def test_spelling_slips_are_fixed(text, options, expected):
     ("O-", ["O+", "A+"]),
     ("C#", ["C", "C++"]),
     ("Disagree", ["Agree"]),
+    ("Ireland", ["Iceland", "Norway"]),
+    ("Iran", ["Iraq"]),
+    ("Hypertension", ["Hypotension"]),
 ])
 def test_a_different_answer_is_never_guessed(text, options):
     assert pick(text, *options) is None
@@ -66,6 +69,11 @@ def test_checkbox_cells():
     assert split_choices(f, "Yes, please, Tea") == ["Yes, please", "Tea"]
     assert split_choices(f, "A; B; Coffee") == ["A; B", "Coffee"]
     assert split_choices(f, "Coffee; Milk, no sugar") == ["Coffee", "Milk, no sugar"]
+
+
+def test_profile_skips_checkboxes_without_that_option():
+    form = make_form(choice_q(1, "City", ["Delhi", "Pune"], kind=4))
+    assert map_profile(form, {"city": "Goa"}) == {} and map_profile(form, {"city": "Pune"}) == {"city": "Pune"}
 
 
 def test_profile_only_answers_questions_about_you():

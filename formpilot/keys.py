@@ -101,10 +101,12 @@ def same_but_typo(a: str, b: str) -> bool:
 
 
 def _slip(p: str, q: str) -> bool:
+    """One missing, extra or swapped letter. A changed letter only counts in long
+    words, since Ireland / Iceland and Black / Block are different answers."""
     short = min(len(p), len(q))
-    if short < 4 or p[0] != q[0] or any(c.isdigit() for c in p + q):
+    if short < 4 or p[0] != q[0] or any(c.isdigit() for c in p + q) or _distance(p, q) > 1:
         return False
-    return _distance(p, q) <= (1 if short < 9 else 2)
+    return len(p) != len(q) or short >= 9 or sorted(p) == sorted(q)
 
 
 def _distance(p: str, q: str) -> int:

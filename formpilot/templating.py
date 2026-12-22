@@ -40,8 +40,14 @@ class Context:
         self.index = index
         self.profile = profile or {}
         self._faker = faker
-        self.rng = rng or random.Random()
+        self._rng = rng
         self.now = now or dt.datetime.now()
+
+    @property
+    def rng(self) -> random.Random:  # made on first use: most rows have no placeholders
+        if self._rng is None:
+            self._rng = random.Random()
+        return self._rng
 
     @property
     def faker(self):

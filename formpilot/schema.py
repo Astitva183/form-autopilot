@@ -207,9 +207,10 @@ class Form:
         return [f for f in self.fields if f.supported]
 
     def get_field(self, key: str) -> Field:
-        for f in self.fields:
-            if f.key == key:
-                return f
+        for p in self.pages:
+            for f in p.fields:
+                if f.key == key:
+                    return f
         raise KeyError(key)
 
     @property
