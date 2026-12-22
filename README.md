@@ -122,6 +122,7 @@ Every fetch is cached in `./.formpilot/forms/`. When the form has changed since 
 | `generate FORM` | Write a validated data file. `--mode random` (default) or `--mode ai`. |
 | `validate FORM DATA` | Explain every problem row by row. `--fix out.json` writes only the clean, valid rows. Exits 1 when any row is invalid. |
 | `submit FORM` | Send responses from `--data FILE`, `--random -n N`, `--profile` or `--set key=value`. |
+| `run NAME` | Submit with a saved preset. `preset save / list / show / delete` manage them. |
 | `links FORM` | Print pre-filled links, one per response, instead of submitting. |
 | `profile show / set / unset / match FORM` | Manage saved personal details. |
 | `providers` | List the AI providers and whether an API key was found for each. |
@@ -328,22 +329,37 @@ formpilot submit URL --profile --set "Which workshop?=Robotics"
 
 Well-known keys (`name`, `email`, `phone`, `college`, `roll_no`, `city`, `company`, `linkedin`…) match the usual ways of asking ("Your full name", "Mobile number", "Enrollment no."). Any other key matches questions that are mostly about it. Questions about someone else ("Father's name", "Emergency contact number") are left alone. The profile lives in `~/.formpilot/profile.yaml`; `FORMPILOT_PROFILE` points to another file.
 
+## Presets
+
+Save a long `submit` line under a short name:
+
+```bash
+formpilot preset save daily "FORM_URL" --data daily-report.yaml --set "Status=Done" --delay 2-6
+formpilot run daily --dry-run     # check it
+formpilot run daily               # send it
+formpilot run daily --set "Status=Blocked"   # change an answer for this run only
+```
+
+`preset save` takes the same options as `submit` and checks the form and the answers before saving. A preset is a small YAML file in `~/.formpilot/presets/` that you can edit; `FORMPILOT_PRESETS` points to another folder. File paths are stored in full, so a preset works from any folder.
+
 ## Recurring reports
 
-`examples/daily-report.yaml` uses `{{today}}`, `{{now}}` and `{{profile:...}}`, so each day's submission gets fresh values.
+`examples/daily-report.yaml` uses `{{today}}`, `{{now}}` and `{{profile:...}}`, so each day's submission gets fresh values. Save it as a preset (above) and let the system start it.
 
 **macOS / Linux (cron)**: `crontab -e`, then:
 
 ```bash
-0 9 * * 1-5  cd ~/reports && /path/to/.venv/bin/formpilot submit "FORM_URL" --data daily-report.yaml --yes >> report.log 2>&1
+0 9 * * 1-5  cd ~/reports && /path/to/formpilot run daily --yes >> report.log 2>&1
 ```
 
 **Windows (Task Scheduler)**:
 
 ```powershell
 schtasks /Create /TN "Daily form" /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 09:00 `
-  /TR "cmd /c cd /d C:\reports && C:\path\to\.venv\Scripts\formpilot.exe submit FORM_URL --data daily-report.yaml --yes >> report.log 2>&1"
+  /TR "cmd /c cd /d C:\reports && C:\path\to\formpilot.exe run daily --yes >> report.log 2>&1"
 ```
+
+`which formpilot` (Windows: `where formpilot`) prints the full path to use.
 
 If the form owner edits the form, the next run warns you that it changed, and `validate` explains what no longer fits.
 
@@ -359,7 +375,7 @@ formpilot/
   payload.py    POST body and pre-filled links
   submitter.py  send with delays, retries, log, resume
   gen/          random_gen.py, ai_prompt.py, ai_api.py
-  cli.py, wizard.py, display.py, store.py, profile.py, templating.py, data_io.py
+  cli.py, wizard.py, display.py, store.py, profile.py, presets.py, templating.py, data_io.py
 ```
 
 Run the tests with `pip install -e '.[dev]' && pytest`.

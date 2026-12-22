@@ -10,7 +10,7 @@ from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 import typer
 from rich.markup import escape
 
-from . import __version__, envfile, store
+from . import __version__, envfile, presets, store
 from .data_io import DataError, load_rows, load_yaml, read_text, save_rows
 from .display import console, err, form_markdown, form_overview, issues_table, show_answers, show_body
 from .fetcher import FormError
@@ -18,6 +18,7 @@ from .gen.ai_api import PROVIDERS, AIError, AIStopped, generate as ai_generate, 
 from .gen.ai_prompt import build_prompt
 from .gen.random_gen import RandomFiller, random_results, random_rows
 from .payload import prefill_link
+from .presets import SubmitOptions
 from .profile import load_profile, map_profile, profile_path, save_profile
 from .schema import Form, QType
 from .submitter import SubmitResult, already_sent, parse_delay, run as run_submit
@@ -32,6 +33,8 @@ app = typer.Typer(
 )
 profile_app = typer.Typer(help="Your saved details (name, email, phone…), matched to questions by title.")
 app.add_typer(profile_app, name="profile")
+preset_app = typer.Typer(help="Saved submit commands, started with `formpilot run NAME`.")
+app.add_typer(preset_app, name="preset")
 
 FORM_HELP = "Form link (…/viewform, forms.gle/…) or a schema .json saved by `fetch --json`."
 
@@ -363,73 +366,201 @@ def _rows_for(form: Form, data: Optional[str], random_: bool, n: int, use_profil
     raise ValueError("say where answers come from: --data FILE, --random, --profile or --set KEY=VALUE")
 
 
+# options that `submit` and `preset save` share
+_DATA = typer.Option(None, "--data", "-d", help="Answers file, one response per row.")
+_RANDOM = typer.Option(False, "--random", "-r", help="Use random answers.")
+_N = typer.Option(1, "-n", min=1, help="With --random/--profile/--set: how many responses.")
+_SETS = typer.Option(None, "--set", "-s", help="KEY=VALUE answer for every row (repeatable).")
+_PROFILE = typer.Option(False, "--profile", help="Fill blanks from your saved profile.")
+_FILL_RANDOM = typer.Option(False, "--fill-random", help="Fill blanks in --data rows with random answers.")
+_WEIGHTS = typer.Option(None, "--weights", "-w", help="Weights YAML for random answers.")
+_SEED = typer.Option(None, help="Random seed (repeatable answers).")
+_LOCALE = typer.Option(None, help="Faker locale, e.g. en_IN.")
+_SKIP_OPTIONAL = typer.Option(0.25, min=0, max=1, help="Chance an optional question is left blank (random).")
+_DELAY = typer.Option("1-3", help="Seconds to wait between responses, e.g. 2 or 2-6.")
+_LIMIT = typer.Option(None, min=1, help="Send at most this many rows.")
+_DRY_RUN = typer.Option(False, "--dry-run", help="Validate and preview, send nothing.")
+_RESUME = typer.Option(False, "--resume", help="Skip rows a previous run already sent (recognised by content).")
+_YES = typer.Option(False, "--yes", "-y", help="Don't ask for confirmation.")
+
+
 @app.command()
 def submit(
     form_ref: str = typer.Argument(..., metavar="FORM", help=FORM_HELP),
-    data: Optional[str] = typer.Option(None, "--data", "-d", help="Answers file, one response per row."),
-    random_: bool = typer.Option(False, "--random", "-r", help="Use random answers."),
-    n: int = typer.Option(1, "-n", min=1, help="With --random/--profile/--set: how many responses."),
-    sets: Optional[List[str]] = typer.Option(None, "--set", "-s", help="KEY=VALUE answer for every row (repeatable)."),
-    use_profile: bool = typer.Option(False, "--profile", help="Fill blanks from your saved profile."),
-    fill_random: bool = typer.Option(False, "--fill-random", help="Fill blanks in --data rows with random answers."),
-    weights: Optional[str] = typer.Option(None, "--weights", "-w", help="Weights YAML for random answers."),
-    seed: Optional[int] = typer.Option(None),
-    locale: Optional[str] = typer.Option(None, help="Faker locale, e.g. en_IN."),
-    skip_optional: float = typer.Option(0.25, min=0, max=1, help="Chance an optional question is left blank (random)."),
-    dry_run: bool = typer.Option(False, "--dry-run", help="Validate and preview, send nothing."),
-    delay: str = typer.Option("1-3", help="Seconds to wait between responses, e.g. 2 or 2-6."),
+    data: Optional[str] = _DATA,
+    random_: bool = _RANDOM,
+    n: int = _N,
+    sets: Optional[List[str]] = _SETS,
+    use_profile: bool = _PROFILE,
+    fill_random: bool = _FILL_RANDOM,
+    weights: Optional[str] = _WEIGHTS,
+    seed: Optional[int] = _SEED,
+    locale: Optional[str] = _LOCALE,
+    skip_optional: float = _SKIP_OPTIONAL,
+    dry_run: bool = _DRY_RUN,
+    delay: str = _DELAY,
     start_row: int = typer.Option(1, min=1, help="First row to send (1-based)."),
-    limit: Optional[int] = typer.Option(None, min=1, help="Send at most this many rows."),
-    resume: bool = typer.Option(False, "--resume", help="Skip rows a previous run already sent (recognised by content)."),
-    yes: bool = typer.Option(False, "--yes", "-y", help="Don't ask for confirmation."),
+    limit: Optional[int] = _LIMIT,
+    resume: bool = _RESUME,
+    yes: bool = _YES,
     show_body_: bool = typer.Option(False, "--show-body", help="Print the raw POST body of the first response."),
 ) -> None:
     """Submit responses: from a file, random, your profile, or --set values."""
     with errors():
-        form = get_form(form_ref)
-        pause = parse_delay(delay)
-        set_values = parse_sets(sets)
-        rows = _rows_for(form, data, random_, n, use_profile, set_values)
-        filler = make_filler(form, weights, seed, locale, skip_optional, fill_blanks=random_ or fill_random)
-        results = prepare(form, rows, filler=filler, use_profile=use_profile, sets=set_values)
-        log = store.run_log_path(form, Path(data).stem if data else "generated")
-        skip = already_sent(results, log) if resume else set()
-        results = results[start_row - 1:]
-        if limit is not None:
-            results = results[:limit]
-        if not results:
-            raise ValueError("no rows to send")
+        opts = SubmitOptions(form=form_ref, data=data, random=random_, n=n, set=parse_sets(sets), profile=use_profile,
+                             fill_random=fill_random, weights=weights, seed=seed, locale=locale,
+                             skip_optional=skip_optional, delay=delay, limit=limit)
+        submit_with(opts, dry_run=dry_run, yes=yes, resume=resume, start_row=start_row, body=show_body_)
 
-        todo = [r for r in results if r.index not in skip]
-        if len(todo) < len(results):
-            console.print(f"[dim]{len(results) - len(todo)} row(s) were already sent by an earlier run[/dim]")
-        if not todo:
-            console.print("[green]nothing left to send[/green]")
-            return
-        bad = [r for r in todo if not r.ok]
+
+def plan(opts: SubmitOptions) -> Tuple[Form, List[RowResult]]:
+    """The form and the checked rows that these options describe."""
+    parse_delay(opts.delay)
+    form = get_form(opts.form)
+    rows = _rows_for(form, opts.data, opts.random, opts.n, opts.profile, opts.set)
+    filler = make_filler(form, opts.weights, opts.seed, opts.locale, opts.skip_optional,
+                         fill_blanks=opts.random or opts.fill_random)
+    return form, prepare(form, rows, filler=filler, use_profile=opts.profile, sets=opts.set)
+
+
+def submit_with(opts: SubmitOptions, *, dry_run: bool, yes: bool, resume: bool, start_row: int = 1,
+                body: bool = False, log_name: Optional[str] = None) -> None:
+    form, results = plan(opts)
+    pause = parse_delay(opts.delay)
+    log = store.run_log_path(form, log_name or (Path(opts.data).stem if opts.data else "generated"))
+    skip = already_sent(results, log) if resume else set()
+    results = results[start_row - 1:]
+    if opts.limit is not None:
+        results = results[:opts.limit]
+    if not results:
+        raise ValueError("no rows to send")
+
+    todo = [r for r in results if r.index not in skip]
+    if len(todo) < len(results):
+        console.print(f"[dim]{len(results) - len(todo)} row(s) were already sent by an earlier run[/dim]")
+    if not todo:
+        console.print("[green]nothing left to send[/green]")
+        return
+    bad = [r for r in todo if not r.ok]
+    if bad:
+        issues_table(bad, show_fixed=False)
+        err.print(f"[yellow]{len(bad)} invalid row(s) will be skipped[/yellow]")
+    first = next((r for r in todo if r.ok), None)
+    if first is None:
+        raise ValueError("no valid rows to send")
+    if form.collect_email == 2 and not dry_run:
+        err.print("[yellow]this form records verified email addresses, so Google will probably ask for a sign-in "
+                  "and refuse the responses[/yellow]")
+    show_answers(form, first)
+    if body:
+        from .payload import build_body
+
+        show_body(build_body(form, first))
+
+    to_send = len(todo) - len(bad)
+    if not dry_run and not yes:
+        secs = f", {pause[0]:g}-{pause[1]:g}s apart" if to_send > 1 else ""
+        if not typer.confirm(f"Submit {to_send} response(s) to “{form.title}”{secs}?"):
+            raise typer.Exit(0)
+    if not send(form, todo, dry_run=dry_run, delay=pause, log=log):
+        raise typer.Exit(1)
+
+
+# ---------------------------------------------------------------------------
+# presets
+# ---------------------------------------------------------------------------
+@app.command()
+def run(
+    name: str = typer.Argument(..., help="A preset saved with `formpilot preset save`."),
+    n: Optional[int] = typer.Option(None, "-n", min=1, help="How many responses, instead of the saved number."),
+    sets: Optional[List[str]] = typer.Option(None, "--set", "-s", help="KEY=VALUE for this run only (repeatable)."),
+    dry_run: bool = _DRY_RUN,
+    resume: bool = _RESUME,
+    yes: bool = _YES,
+) -> None:
+    """Submit with a saved preset, e.g. `formpilot run daily`."""
+    with errors():
+        opts = presets.load(name)
+        if n is not None:
+            opts.n = n
+        opts.set.update(parse_sets(sets))
+        submit_with(opts, dry_run=dry_run, yes=yes, resume=resume, log_name=f"preset-{name}")
+
+
+@preset_app.command("save")
+def preset_save(
+    name: str = typer.Argument(..., help="Short name: letters, digits, - and _."),
+    form_ref: str = typer.Argument(..., metavar="FORM", help=FORM_HELP),
+    data: Optional[str] = _DATA,
+    random_: bool = _RANDOM,
+    n: int = _N,
+    sets: Optional[List[str]] = _SETS,
+    use_profile: bool = _PROFILE,
+    fill_random: bool = _FILL_RANDOM,
+    weights: Optional[str] = _WEIGHTS,
+    seed: Optional[int] = _SEED,
+    locale: Optional[str] = _LOCALE,
+    skip_optional: float = _SKIP_OPTIONAL,
+    delay: str = _DELAY,
+    limit: Optional[int] = _LIMIT,
+    force: bool = typer.Option(False, "--force", "-f", help="Replace a preset with the same name."),
+) -> None:
+    """Save a form with its answers and options under a short name. Takes the same options as `submit`."""
+    with errors():
+        opts = SubmitOptions(form=form_ref, data=data, random=random_, n=n, set=parse_sets(sets), profile=use_profile,
+                             fill_random=fill_random, weights=weights, seed=seed, locale=locale,
+                             skip_optional=skip_optional, delay=delay, limit=limit)
+        if presets.path_for(name).exists() and not force:
+            raise ValueError(f"there already is a preset called {name!r}; replace it with --force")
+        form, results = plan(opts)  # find mistakes now, not when it runs from cron
+        bad = [r for r in results if not r.ok]
         if bad:
             issues_table(bad, show_fixed=False)
-            err.print(f"[yellow]{len(bad)} invalid row(s) will be skipped[/yellow]")
-        first = next((r for r in todo if r.ok), None)
-        if first is None:
-            raise ValueError("no valid rows to send")
-        if form.collect_email == 2 and not dry_run:
-            err.print("[yellow]this form records verified email addresses, so Google will probably ask for a sign-in "
-                      "and refuse the responses[/yellow]")
-        show_answers(form, first)
-        if show_body_:
-            from .payload import build_body
+            err.print("[yellow]saved anyway, but these rows would be skipped[/yellow]")
+        saved = presets.save(name, opts)
+        console.print(f"[green]saved {escape(name)}[/green] for “{escape(form.title)}” in {escape(str(saved))}", soft_wrap=True)
+        console.print(f"[dim]Try it: formpilot run {escape(name)} --dry-run[/dim]")
 
-            show_body(build_body(form, first))
 
-        to_send = len(todo) - len(bad)
-        if not dry_run and not yes:
-            secs = f", {pause[0]:g}-{pause[1]:g}s apart" if to_send > 1 else ""
-            if not typer.confirm(f"Submit {to_send} response(s) to “{form.title}”{secs}?"):
-                raise typer.Exit(0)
+@preset_app.command("list")
+def preset_list() -> None:
+    """List your presets."""
+    with errors():
+        if not presets.names():
+            console.print("[dim]no presets yet. Save one: formpilot preset save NAME FORM --random -n 5[/dim]")
+            return
+        from rich.table import Table
 
-        if not send(form, todo, dry_run=dry_run, delay=pause, log=log):
-            raise typer.Exit(1)
+        t = Table(title=escape(str(presets.folder())), title_justify="left")
+        for col in ("name", "answers", "form"):
+            t.add_column(col, overflow="fold")
+        for name in presets.names():
+            try:
+                o = presets.load(name)
+            except DataError as e:
+                t.add_row(escape(name), "[red]can't be read[/red]", escape(str(e)))
+                continue
+            source = o.data or (f"random x{o.n}" if o.random else f"profile x{o.n}" if o.profile else f"set values x{o.n}")
+            t.add_row(f"[green]{escape(name)}[/green]", escape(source), escape(o.form))
+        console.print(t)
+
+
+@preset_app.command("show")
+def preset_show(name: str) -> None:
+    """Print a preset. It's a YAML file that you can also edit."""
+    with errors():
+        presets.load(name)
+        p = presets.path_for(name)
+        err.print(f"[dim]{escape(str(p))}[/dim]", soft_wrap=True)
+        print(read_text(p), end="")
+
+
+@preset_app.command("delete")
+def preset_delete(name: str) -> None:
+    """Delete a preset."""
+    with errors():
+        presets.delete(name)
+        console.print(f"[green]deleted {escape(name)}[/green]")
 
 
 @app.command()

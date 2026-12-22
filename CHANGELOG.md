@@ -2,7 +2,10 @@
 
 ## Unreleased
 
-A full review of the code.
+Presets, and a full review of the code.
+
+**Presets**
+- `formpilot preset save NAME FORM ...` stores a form with its answers and options; `formpilot run NAME` sends it. `--set` and `-n` can be changed for one run
 
 **Answers are never changed behind your back**
 - A different answer is no longer taken for a typo: Tuesday / Thursday, Satisfied / Unsatisfied, 10-30 / 10-20, Ireland / Iceland, O+ / O-. Real typos ("Cofee") are still fixed
