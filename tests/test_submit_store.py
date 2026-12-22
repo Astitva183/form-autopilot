@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from formpilot import store
-from formpilot.submitter import parse_delay, run
+from formpilot.submitter import already_sent, parse_delay, run
 from formpilot.validator import validate_rows
 
 ROWS = [
@@ -38,7 +38,7 @@ def test_run_submits_valid_rows_and_logs(synth, tmp_path):
     assert b"entry.101=A" in seen[0].content
     assert sleeps == [10, 1.0]  # back-off, then pause between rows
     # resume skips rows already logged as ok
-    out2 = run(synth, results, http=mock_client([], seen), log_path=log, resume=True, sleep=sleeps.append)
+    out2 = run(synth, results, http=mock_client([], seen), log_path=log, skip=already_sent(results, log), sleep=sleeps.append)
     assert [r.status for r in out2] == ["skipped", "invalid", "skipped"]
 
 

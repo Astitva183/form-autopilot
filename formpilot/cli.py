@@ -4,9 +4,10 @@ import contextlib
 import json
 import sys
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 import typer
+from rich.markup import escape
 
 from . import __version__, envfile, store
 from .data_io import DataError, load_rows, load_yaml, save_rows
@@ -18,7 +19,7 @@ from .gen.random_gen import RandomFiller, random_rows
 from .payload import prefill_link
 from .profile import load_profile, map_profile, profile_path, save_profile
 from .schema import Form, QType
-from .submitter import parse_delay, run as run_submit
+from .submitter import SubmitResult, already_sent, parse_delay, run as run_submit
 from .templating import TemplateError
 from .validator import RowResult, validate_rows
 
@@ -109,6 +110,46 @@ def summary(results: List[RowResult]) -> None:
     fixed = sum(1 for r in results for i in r.issues if i.level == "fixed")
     colour = "green" if ok == len(results) else "yellow"
     console.print(f"[{colour}]{ok}/{len(results)} response(s) valid[/]" + (f", {fixed} value(s) auto-fixed" if fixed else ""))
+
+
+MARKS = {"ok": "[green]✓[/green]", "dry-run": "[cyan]·[/cyan]", "skipped": "[dim]↷[/dim]", "unsure": "[yellow]?[/yellow]"}
+
+
+def send(form: Form, results: List[RowResult], *, dry_run: bool, delay: Tuple[float, float],
+         log: Path, skip: Optional[Set[int]] = None) -> bool:
+    """Send rows with a line of output for each. True when everything got through."""
+    done: List[SubmitResult] = []
+
+    def report(r: SubmitResult) -> None:
+        done.append(r)
+        console.print(f"{MARKS.get(r.status, '[red]✗[/red]')} row {r.index + 1}: {r.status}"
+                      + (f" — {escape(r.message)}" if r.message else ""))
+
+    interrupted = False
+    try:
+        run_submit(form, results, dry_run=dry_run, delay=delay, log_path=None if dry_run else log, skip=skip, on_result=report)
+    except KeyboardInterrupt:
+        interrupted = True
+    count = {s: sum(r.status == s for r in done) for s in ("ok", "failed", "invalid", "unsure", "dry-run")}
+    if dry_run:
+        console.print(f"[cyan]dry run: {count['dry-run']} response(s) ready, nothing sent[/cyan]")
+        return not interrupted
+    failed = count["failed"] + count["invalid"]
+    console.print(f"[green]{count['ok']} sent[/green], [red]{failed} failed/invalid[/red]"
+                  + (f", [yellow]{count['unsure']} unsure[/yellow]" if count["unsure"] else "")
+                  + f"  ·  log: {escape(str(log))}")
+    left = len(results) - len(done)
+    if interrupted:
+        err.print("[yellow]stopped[/yellow]" + (f", {left} row(s) not sent yet" if left else ""))
+    elif left:
+        err.print(f"[yellow]stopped early: {left} row(s) not tried, they would have failed the same way[/yellow]")
+    if left or count["failed"]:
+        err.print("[dim]run the same `formpilot submit` command with --resume to send only what is missing[/dim]")
+    if count["unsure"]:
+        rows = ", ".join(str(r.index + 1) for r in done if r.status == "unsure")
+        err.print(f"[yellow]check the form's responses for row {rows}: Google's reply got lost, so it may already be there. "
+                  "--resume will not send it again; to do that use --start-row and --limit 1.[/yellow]")
+    return not (failed or count["unsure"] or left)
 
 
 # ---------------------------------------------------------------------------
@@ -317,9 +358,9 @@ def submit(
     skip_optional: float = typer.Option(0.25, help="Chance an optional question is left blank (random)."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Validate and preview, send nothing."),
     delay: str = typer.Option("1-3", help="Seconds to wait between responses, e.g. 2 or 2-6."),
-    start_row: int = typer.Option(1, help="First row to send (1-based)."),
-    limit: Optional[int] = typer.Option(None, help="Send at most this many rows."),
-    resume: bool = typer.Option(False, "--resume", help="Skip rows a previous run already sent."),
+    start_row: int = typer.Option(1, min=1, help="First row to send (1-based)."),
+    limit: Optional[int] = typer.Option(None, min=1, help="Send at most this many rows."),
+    resume: bool = typer.Option(False, "--resume", help="Skip rows a previous run already sent (recognised by content)."),
     yes: bool = typer.Option(False, "--yes", "-y", help="Don't ask for confirmation."),
     show_body_: bool = typer.Option(False, "--show-body", help="Print the raw POST body of the first response."),
 ) -> None:
@@ -331,17 +372,25 @@ def submit(
         rows = _rows_for(form, data, random_, n, use_profile, set_values)
         filler = make_filler(form, weights, seed, locale, skip_optional, fill_blanks=random_ or fill_random)
         results = prepare(form, rows, filler=filler, use_profile=use_profile, sets=set_values)
-        results = results[max(start_row, 1) - 1:]
+        log = store.run_log_path(form, Path(data).stem if data else "generated")
+        skip = already_sent(results, log) if resume else set()
+        results = results[start_row - 1:]
         if limit is not None:
             results = results[:limit]
         if not results:
             raise ValueError("no rows to send")
 
-        bad = sum(not r.ok for r in results)
+        todo = [r for r in results if r.index not in skip]
+        if len(todo) < len(results):
+            console.print(f"[dim]{len(results) - len(todo)} row(s) were already sent by an earlier run[/dim]")
+        if not todo:
+            console.print("[green]nothing left to send[/green]")
+            return
+        bad = [r for r in todo if not r.ok]
         if bad:
-            issues_table([r for r in results if not r.ok], show_fixed=False)
-            err.print(f"[yellow]{bad} invalid row(s) will be skipped[/yellow]")
-        first = next((r for r in results if r.ok), None)
+            issues_table(bad, show_fixed=False)
+            err.print(f"[yellow]{len(bad)} invalid row(s) will be skipped[/yellow]")
+        first = next((r for r in todo if r.ok), None)
         if first is None:
             raise ValueError("no valid rows to send")
         show_answers(form, first)
@@ -350,27 +399,13 @@ def submit(
 
             show_body(build_body(form, first))
 
-        to_send = len(results) - bad
+        to_send = len(todo) - len(bad)
         if not dry_run and not yes:
             secs = f", {pause[0]:g}-{pause[1]:g}s apart" if to_send > 1 else ""
             if not typer.confirm(f"Submit {to_send} response(s) to “{form.title}”{secs}?"):
                 raise typer.Exit(0)
 
-        log = None if dry_run else store.run_log_path(form, Path(data).stem if data else "generated")
-
-        def report(r, body) -> None:
-            mark = {"ok": "[green]✓[/green]", "dry-run": "[cyan]·[/cyan]", "skipped": "[dim]↷[/dim]"}.get(
-                r.status, "[red]✗[/red]")
-            console.print(f"{mark} row {r.index + 1}: {r.status}" + (f" — {r.message}" if r.message else ""))
-
-        out = run_submit(form, results, dry_run=dry_run, delay=pause, log_path=log, resume=resume, on_result=report)
-        sent = sum(r.status == "ok" for r in out)
-        failed = sum(r.status in ("failed", "invalid") for r in out)
-        if dry_run:
-            console.print(f"[cyan]dry run: {to_send} response(s) ready, nothing sent[/cyan]")
-        else:
-            console.print(f"[green]{sent} sent[/green], [red]{failed} failed/invalid[/red]" + (f"  ·  log: {log}" if log else ""))
-        if failed and not dry_run:
+        if not send(form, todo, dry_run=dry_run, delay=pause, log=log):
             raise typer.Exit(1)
 
 

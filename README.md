@@ -140,10 +140,12 @@ Every fetch is cached in `./.formpilot/forms/`. When the form has changed since 
 | `--dry-run` | Validate and preview, send nothing. `--show-body` prints the exact POST body. |
 | `--delay 2-6` | Random pause between responses, in seconds (default `1-3`). |
 | `--start-row`, `--limit` | Send only part of the file. |
-| `--resume` | Skip rows a previous run already sent (from the run log). |
+| `--resume` | Skip rows a previous run already sent (from the run log). Rows are recognised by content, so you can edit or reorder the file in between. |
 | `--yes` | Skip the confirmation (for cron). |
 
 Each live run appends to a CSV log in `./.formpilot/runs/` (row, time, status, HTTP code, Google's confirmation message).
+
+A response is only sent again when it certainly didn't arrive. If Google's reply gets lost on the way, the row is marked `unsure`: check the form's responses before sending that one again. The run stops by itself when the form closes or nothing gets through any more.
 
 ## Data files
 

@@ -10,7 +10,7 @@ import questionary
 from rich.panel import Panel
 
 from . import store
-from .cli import get_form, make_filler, prepare, summary, write_template
+from .cli import get_form, make_filler, prepare, send, summary, write_template
 from .data_io import DataError, load_rows, save_rows
 from .display import console, err, issues_table, show_answers
 from .fetcher import FormError
@@ -19,9 +19,9 @@ from .gen.ai_prompt import build_prompt
 from .gen.random_gen import random_rows
 from .payload import prefill_link
 from .schema import Form
-from .submitter import parse_delay, run as run_submit
+from .submitter import parse_delay
 from .templating import TemplateError
-from .validator import RowResult
+from .validator import RowResult, row_id
 
 SUBMIT = "Submit responses"
 RANDOM_FILE = "Save random answers to a file"
@@ -71,15 +71,7 @@ def _send(form: Form, results: List[RowResult], label: str) -> None:
     if not dry and len(good) > 1:
         pause = parse_delay(_ask(questionary.text("Seconds between responses (e.g. 2 or 2-6):", default="1-3",
                                                   validate=lambda s: _valid_delay(s))))
-    log = None if dry else store.run_log_path(form, label)
-
-    def report(r, body):
-        mark = {"ok": "[green]✓[/green]", "dry-run": "[cyan]·[/cyan]"}.get(r.status, "[red]✗[/red]")
-        console.print(f"{mark} row {r.index + 1}: {r.status}" + (f" — {r.message}" if r.message else ""))
-
-    out = run_submit(form, results, dry_run=dry, delay=pause, log_path=log, on_result=report)
-    if not dry:
-        console.print(f"[green]{sum(r.status == 'ok' for r in out)} sent[/green]  ·  log: {log}")
+    send(form, results, dry_run=dry, delay=pause, log=store.run_log_path(form, label))
 
 
 def _valid_delay(s: str):
@@ -150,6 +142,8 @@ def _flow(form: Form, form_ref: str, action: str) -> None:
             except AIStopped as e:  # keep what we got before the API gave up
                 results, rejected, stopped = e.results, e.rejected, e
         save_rows(out, [r.answers for r in results], form)
+        for r in results:  # so that `submit --data OUT --resume` recognises what is sent from here
+            r.source_id = row_id(r.answers)
         console.print(f"[green]{len(results)} response(s) saved to {out}[/green]"
                       + (f" ({rejected} rejected)" if rejected else ""))
         if stopped:

@@ -8,6 +8,8 @@ link builder and the submitter consume.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
+import json
 import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Protocol, Set, Tuple
@@ -39,6 +41,7 @@ class RowResult:
     answers: Dict[str, Any] = field(default_factory=dict)
     page_history: List[int] = field(default_factory=lambda: [0])
     issues: List[Issue] = field(default_factory=list)
+    source_id: str = ""  # identifies the input row, so that --resume can recognise it later
 
     @property
     def ok(self) -> bool:
@@ -490,6 +493,9 @@ def validate_row(form: Form, row: Dict[str, Any], index: int = 0, *,
                 if target is not None:
                     nxt = target
         page = nxt
+    if page in seen:
+        res.issues.append(Issue("error", form.pages[page].title or f"page {page + 1}",
+                                "these answers lead back to a page that was already filled in, so the form never ends"))
 
     for key, val in by_key.items():
         if key not in used and not _blank(val):
@@ -506,5 +512,13 @@ def validate_rows(form: Form, rows: List[Dict[str, Any]], *, filler: Optional[Fi
     for i, row in enumerate(rows):
         ctx = Context(index=i, profile=profile, rng=rng or getattr(filler, "rng", None),
                       faker=getattr(filler, "faker", None))
-        out.append(validate_row(form, row, i, filler=filler, ctx=ctx, resolver=resolver, defaults=defaults))
+        res = validate_row(form, row, i, filler=filler, ctx=ctx, resolver=resolver, defaults=defaults)
+        res.source_id = row_id(row)
+        out.append(res)
     return out
+
+
+def row_id(row: Dict[str, Any]) -> str:
+    """Short fingerprint of a row as written in the data file, before placeholders are filled in."""
+    text = json.dumps({str(k): v for k, v in row.items() if not _blank(v)}, sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:12]
