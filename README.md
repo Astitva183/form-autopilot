@@ -297,6 +297,8 @@ formpilot generate URL --mode ai --base-url http://localhost:1234/v1 --model qwe
 | `deepseek` | api.deepseek.com | `DEEPSEEK_API_KEY` |
 | `ollama` | localhost:11434/v1 | none |
 
+For any other server set `FORMPILOT_BASE_URL`, `FORMPILOT_MODEL` and `FORMPILOT_API_KEY`. Provider keys such as `OPENAI_API_KEY` are only sent to that provider.
+
 #### API keys: put them in a `.env` file
 
 formpilot reads `./.env` (the folder you run it from) and `~/.formpilot/.env` (your personal defaults, for every folder) on every run, so you don't have to `export` keys in each new terminal:
@@ -307,12 +309,12 @@ GEMINI_API_KEY=...
 DEEPSEEK_API_KEY=...
 GROQ_API_KEY=...
 FORMPILOT_PROVIDER=deepseek      # optional: default for --provider
-FORMPILOT_MODEL=deepseek-chat    # optional: default for --model
+FORMPILOT_MODEL=deepseek-flash    # optional: default for --model
 ```
 
 Variables already set in your shell win over `./.env`, which wins over `~/.formpilot/.env`. `formpilot providers` shows which keys were found. Keep `.env` out of git (it's in this repo's `.gitignore`).
 
-Model defaults are only suggestions and providers retire models often. Pass `--model` or set `FORMPILOT_MODEL`. formpilot asks in batches (`--batch-size`), validates every row, drops invalid rows and duplicates, and asks again until it has `-n` good responses.
+Model defaults are only suggestions and providers retire models often. Pass `--model` or set `FORMPILOT_MODEL`. formpilot asks in batches (`--batch-size`), validates every row, drops invalid rows and repeated texts, and asks again until it has `-n` good responses.
 
 ## Your profile
 
@@ -324,7 +326,7 @@ formpilot profile match URL                    # which questions would be filled
 formpilot submit URL --profile --set "Which workshop?=Robotics"
 ```
 
-Well-known keys (`name`, `email`, `phone`, `college`, `roll_no`, `city`, `company`, `linkedin`…) match the usual ways of asking ("Your full name", "Mobile number", "Enrollment no."). Any other key matches questions whose title contains it. The profile lives in `~/.formpilot/profile.yaml`; `FORMPILOT_PROFILE` points to another file.
+Well-known keys (`name`, `email`, `phone`, `college`, `roll_no`, `city`, `company`, `linkedin`…) match the usual ways of asking ("Your full name", "Mobile number", "Enrollment no."). Any other key matches questions that are mostly about it. Questions about someone else ("Father's name", "Emergency contact number") are left alone. The profile lives in `~/.formpilot/profile.yaml`; `FORMPILOT_PROFILE` points to another file.
 
 ## Recurring reports
 

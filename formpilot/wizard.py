@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import List, Optional
 
@@ -14,7 +13,7 @@ from .cli import get_form, make_filler, prepare, send, summary, warn_incomplete,
 from .data_io import DataError, load_rows, save_rows
 from .display import console, err, issues_table, show_answers
 from .fetcher import FormError
-from .gen.ai_api import PROVIDERS, AIError, AIStopped, generate as ai_generate, resolve_config
+from .gen.ai_api import PROVIDERS, AIError, AIStopped, generate as ai_generate, is_local, pick_settings, resolve_config
 from .gen.ai_prompt import build_prompt
 from .gen.random_gen import random_results
 from .payload import prefill_link
@@ -82,14 +81,17 @@ def _valid_delay(s: str):
         return str(e)
 
 
+def _valid_url(s: str):
+    return s.strip().startswith(("http://", "https://")) or "it should start with http:// or https://"
+
+
 def _ai_config():
     choice = _ask(questionary.select("Which API?", choices=list(PROVIDERS) + ["other (OpenAI-compatible URL)"]))
-    provider, base_url = (None, _ask(questionary.text("Base URL (…/v1):"))) if choice.startswith("other") else (choice, None)
-    default_model = os.environ.get("FORMPILOT_MODEL") or (PROVIDERS[provider][1] if provider else "")
-    model = _ask(questionary.text("Model:", default=default_model))
-    key = None
-    env_name = PROVIDERS[provider][2] if provider else None
-    if provider != "ollama" and not (os.environ.get("FORMPILOT_API_KEY") or (env_name and os.environ.get(env_name))):
+    provider, base_url = (None, _ask(questionary.text("Base URL (…/v1):", validate=_valid_url)).strip()) if choice.startswith("other") else (choice, None)
+    known, url, default_model, key = pick_settings(provider, base_url)
+    model = _ask(questionary.text("Model:", default=default_model or ""))
+    env_name = PROVIDERS[known][2] if known else None
+    if not key and known != "ollama" and not is_local(url):
         key = _ask(questionary.password(f"API key (or set {env_name or 'FORMPILOT_API_KEY'} next time):")) or None
     return resolve_config(provider, base_url, model or None, key)
 

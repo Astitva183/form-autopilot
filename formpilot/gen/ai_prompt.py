@@ -105,32 +105,43 @@ def build_prompt(form: Form, n: int, persona: Optional[str] = None, instructions
     )
 
 
-_FENCE = re.compile(r"```(?:json|jsonl)?\s*(.*?)```", re.S | re.I)
+_THINKING = re.compile(r"<think(?:ing)?>.*?</think(?:ing)?>", re.S | re.I)
 
 
 def extract_rows(text: str) -> List[Dict[str, Any]]:
-    """Pull response rows out of an AI reply (JSON, fenced JSON, or JSON lines)."""
+    """Pull response rows out of an AI reply: JSON, JSON lines, with or without
+    text around it. From a reply that was cut off, the complete rows are used."""
     from ..data_io import DataError, _rows_from_obj
 
-    candidates = [m.group(1) for m in _FENCE.finditer(text)] + [text]
+    text = _THINKING.sub("", text)
     dec = json.JSONDecoder()
-    for cand in candidates:
-        cand = cand.strip()
+    found: List[Any] = []  # every complete JSON object or list, outermost first
+    pos = 0
+    while True:
+        starts = [i for i in (text.find("{", pos), text.find("[", pos)) if i >= 0]
+        if not starts:
+            break
+        pos = min(starts)
         try:
-            return _rows_from_obj(json.loads(cand), "AI reply")
-        except (json.JSONDecodeError, DataError):
-            pass
-        lines = [ln for ln in cand.splitlines() if ln.strip().startswith("{")]
-        if len(lines) > 1:  # JSON lines
+            obj, pos = dec.raw_decode(text, pos)
+            found.append(obj)
+        except (json.JSONDecodeError, RecursionError):
+            pos += 1
+
+    lists = []
+    for obj in found:
+        wrapped = isinstance(obj, list) or (isinstance(obj, dict) and any(isinstance(v, list) and v and isinstance(v[0], dict)
+                                                                          for v in obj.values()))
+        if wrapped:
             try:
-                return _rows_from_obj([json.loads(ln) for ln in lines], "AI reply")
-            except (json.JSONDecodeError, DataError):
-                pass
-        for i, ch in enumerate(cand):
-            if ch in "[{":
-                try:
-                    obj, _ = dec.raw_decode(cand[i:])
-                    return _rows_from_obj(obj, "AI reply")
-                except (json.JSONDecodeError, DataError):
-                    continue
+                rows = _rows_from_obj(obj, "AI reply")
+            except DataError:
+                continue
+            if rows and rows != [obj]:
+                lists.append(rows)
+    if lists:
+        return max(lists, key=len)
+    single = [obj for obj in found if isinstance(obj, dict) and obj and "responses" not in obj]
+    if single:
+        return single
     raise ValueError("could not find JSON responses in the AI reply")

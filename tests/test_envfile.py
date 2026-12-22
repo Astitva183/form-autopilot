@@ -4,7 +4,7 @@ from typer.testing import CliRunner
 
 from formpilot import envfile
 from formpilot.cli import app
-from formpilot.gen.ai_api import resolve_config
+from formpilot.gen.ai_api import PROVIDERS, resolve_config
 
 TEXT = """
 # keys
@@ -47,7 +47,7 @@ def test_load_order_and_no_override(tmp_path, monkeypatch):
     assert os.environ["GROQ_API_KEY"] == "home-groq"
     assert os.environ["OPENAI_API_KEY"] == "real"         # real environment wins
     cfg = resolve_config("deepseek")
-    assert cfg.base_url == "https://api.deepseek.com" and cfg.model == "deepseek-chat" and cfg.api_key == "local"
+    assert cfg.base_url == "https://api.deepseek.com" and cfg.model == PROVIDERS["deepseek"][1] and cfg.api_key == "local"
 
 
 def test_cli_reads_dotenv_in_cwd(tmp_path, monkeypatch):

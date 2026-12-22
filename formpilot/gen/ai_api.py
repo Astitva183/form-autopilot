@@ -4,12 +4,14 @@ OpenAI, Gemini (OpenAI endpoint), Groq, OpenRouter, DeepSeek, Ollama, LM Studio,
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import random
 import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -17,14 +19,14 @@ from ..schema import Form, QType
 from ..validator import RowResult, validate_rows
 from .ai_prompt import SYSTEM, build_prompt, extract_rows
 
-# name: (base URL, suggested model, API key env var). Models change often:
+# name: (base URL, suggested model, API key env var). Checked in December 2026. Models change often:
 # pass --model or set FORMPILOT_MODEL when a default is retired.
 PROVIDERS: Dict[str, Tuple[str, str, Optional[str]]] = {
-    "openai": ("https://api.openai.com/v1", "gpt-4.1-mini", "OPENAI_API_KEY"),
-    "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash", "GEMINI_API_KEY"),
-    "groq": ("https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", "GROQ_API_KEY"),
-    "openrouter": ("https://openrouter.ai/api/v1", "openai/gpt-4.1-mini", "OPENROUTER_API_KEY"),
-    "deepseek": ("https://api.deepseek.com", "deepseek-chat", "DEEPSEEK_API_KEY"),
+    "openai": ("https://api.openai.com/v1", "gpt-6-luna", "OPENAI_API_KEY"),
+    "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai", "gemini-3.8-flash", "GEMINI_API_KEY"),
+    "groq": ("https://api.groq.com/openai/v1", "openai/gpt-oss-120b", "GROQ_API_KEY"),
+    "openrouter": ("https://openrouter.ai/api/v1", "openai/gpt-6-luna", "OPENROUTER_API_KEY"),
+    "deepseek": ("https://api.deepseek.com", "deepseek-flash", "DEEPSEEK_API_KEY"),
     "ollama": ("http://localhost:11434/v1", "llama3.1", None),
 }
 
@@ -62,32 +64,66 @@ class AIConfig:
     base_url: str
     model: str
     api_key: Optional[str] = None
-    temperature: float = 1.0
+    temperature: Optional[float] = None  # None: the model's own default
     json_mode: bool = True
     timeout: float = 180.0
 
 
+def _host(url: str) -> str:
+    try:
+        return urlsplit(url).hostname or ""
+    except ValueError:
+        return ""
+
+
+def is_local(url: str) -> bool:
+    """This computer or the local network: such servers rarely need a key."""
+    host = _host(url)
+    if host == "localhost" or host.endswith(".local"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_private or ip.is_loopback
+
+
+def pick_settings(provider: Optional[str] = None, base_url: Optional[str] = None) -> Tuple[Optional[str], str, Optional[str], Optional[str]]:
+    """(provider, base URL, default model, API key) for the given choice.
+
+    FORMPILOT_PROVIDER, _BASE_URL, _MODEL and _API_KEY describe one setup. They
+    are left out when the command line picks a different one, so a model name or
+    key never ends up at a server it does not belong to.
+    """
+    env = {k: os.environ.get(f"FORMPILOT_{k}") or None for k in ("PROVIDER", "BASE_URL", "MODEL", "API_KEY")}
+    for name in (provider, None if provider or base_url else env["PROVIDER"]):
+        if name and name not in PROVIDERS:
+            raise AIError(f"unknown provider {name!r}; choose from {', '.join(PROVIDERS)} or pass --base-url")
+    if provider or base_url:
+        ours = ((provider or None) == env["PROVIDER"] and not base_url) or (base_url is not None and base_url == env["BASE_URL"]) \
+            or not (env["PROVIDER"] or env["BASE_URL"])
+    else:
+        ours, provider = True, env["PROVIDER"]
+    base = base_url or (env["BASE_URL"] if ours else None) or PROVIDERS[provider or "openai"][0]
+    if not base.startswith(("http://", "https://")):
+        raise AIError(f"base URL {base!r} should start with http:// or https://")
+    if not provider:  # recognise a built-in provider by its address
+        provider = next((name for name, (url, _, _) in PROVIDERS.items() if _host(url) == _host(base) and not is_local(url)), None)
+    _, p_model, p_env = PROVIDERS.get(provider or "", (None, None, None))
+    key = (os.environ.get(p_env) if p_env else None) or (env["API_KEY"] if ours else None)
+    return provider, base.rstrip("/"), (env["MODEL"] if ours else None) or p_model, key
+
+
 def resolve_config(provider: Optional[str] = None, base_url: Optional[str] = None, model: Optional[str] = None,
-                   api_key: Optional[str] = None, temperature: float = 1.0) -> AIConfig:
-    env = os.environ
-    provider = provider or env.get("FORMPILOT_PROVIDER")
-    if provider and provider not in PROVIDERS:
-        raise AIError(f"unknown provider {provider!r}; choose from {', '.join(PROVIDERS)} or pass --base-url")
-    p_url, p_model, p_env = PROVIDERS.get(provider or "", (None, None, None))
-    base = base_url or env.get("FORMPILOT_BASE_URL") or p_url or PROVIDERS["openai"][0]
-    mdl = model or env.get("FORMPILOT_MODEL") or p_model
-    if not mdl:
-        if base == PROVIDERS["openai"][0]:
-            mdl = PROVIDERS["openai"][1]
-        else:
-            raise AIError("no model given: pass --model or set FORMPILOT_MODEL")
-    key = api_key or env.get("FORMPILOT_API_KEY") or (env.get(p_env) if p_env else None)
-    if not key and not provider:
-        key = env.get("OPENAI_API_KEY")
-    if not key and provider != "ollama" and "localhost" not in base and "127.0.0.1" not in base:
-        hint = p_env or "FORMPILOT_API_KEY"
-        raise AIError(f"no API key: set {hint} (or FORMPILOT_API_KEY), or pass --api-key")
-    return AIConfig(base_url=base.rstrip("/"), model=mdl, api_key=key, temperature=temperature)
+                   api_key: Optional[str] = None, temperature: Optional[float] = None) -> AIConfig:
+    provider, base, default_model, key = pick_settings(provider, base_url)
+    model, key = model or default_model, api_key or key
+    if not model:
+        raise AIError("no model given: pass --model or set FORMPILOT_MODEL")
+    p_env = PROVIDERS[provider][2] if provider else None
+    if not key and provider != "ollama" and not is_local(base):
+        raise AIError(f"no API key: set {f'{p_env} (or FORMPILOT_API_KEY)' if p_env else 'FORMPILOT_API_KEY'}, or pass --api-key")
+    return AIConfig(base_url=base, model=model, api_key=key, temperature=temperature)
 
 
 def _post(http: httpx.Client, url: str, body: Dict[str, Any], headers: Dict[str, str], retries: int,
@@ -123,13 +159,20 @@ def chat(cfg: AIConfig, messages: List[Dict[str, str]], http: Optional[httpx.Cli
     headers = {"Content-Type": "application/json"}
     if cfg.api_key:
         headers["Authorization"] = f"Bearer {cfg.api_key}"
-    payload: Dict[str, Any] = {"model": cfg.model, "messages": messages, "temperature": cfg.temperature}
     try:
-        for use_json in ([True, False] if cfg.json_mode else [False]):
-            body = dict(payload, response_format={"type": "json_object"}) if use_json else payload
+        for _ in range(3):
+            body: Dict[str, Any] = {"model": cfg.model, "messages": messages}
+            if cfg.json_mode:
+                body["response_format"] = {"type": "json_object"}
+            if cfg.temperature is not None:
+                body["temperature"] = cfg.temperature
             r = _post(http, f"{cfg.base_url}/chat/completions", body, headers, retries, on_retry)
-            if r.status_code == 400 and use_json and "response_format" in r.text:
-                cfg.json_mode = False  # this server does not support JSON mode; ask plainly
+            # leave out what this server or model does not support, for this and later requests
+            if r.status_code in (400, 422) and cfg.json_mode and "response_format" in r.text:
+                cfg.json_mode = False
+                continue
+            if r.status_code in (400, 422) and cfg.temperature is not None and "temperature" in r.text:
+                cfg.temperature = None
                 continue
             if r.status_code >= 400:
                 detail = r.text[:400].replace("\n", " ")
@@ -153,6 +196,10 @@ def _sample_answers(form: Form, rows: List[Dict[str, Any]], rng: random.Random, 
     keys = [f.key for f in form.fields if f.type == QType.SHORT]
     seen = sorted({str(r[key]) for r in rows for key in keys if key in r and len(str(r[key])) < 60})
     return rng.sample(seen, min(k, len(seen)))
+
+
+def _has_free_text(form: Form, answers: Dict[str, Any]) -> bool:
+    return any(form.get_field(k).type in (QType.SHORT, QType.PARAGRAPH, QType.EMAIL) for k in answers)
 
 
 def generate(form: Form, n: int, cfg: AIConfig, *, persona: Optional[str] = None,
@@ -197,9 +244,9 @@ def _generate(form: Form, n: int, cfg: AIConfig, persona: Optional[str], instruc
         try:
             text = chat(cfg, [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}], http,
                         on_retry=on_retry)
-        except AIError as e:
+        except (AIError, KeyboardInterrupt) as e:
             if valid:
-                raise AIStopped(str(e), valid, rejected) from e
+                raise AIStopped(str(e) or "stopped by you", valid, rejected) from e
             raise
         try:
             rows = extract_rows(text)
@@ -210,7 +257,8 @@ def _generate(form: Form, n: int, cfg: AIConfig, persona: Optional[str], instruc
             continue
         for res in validate_rows(form, rows):
             sig = json.dumps(res.answers, sort_keys=True, ensure_ascii=False)
-            if not res.ok or sig in seen:
+            # two people can tick the same boxes, but not write the same text
+            if not res.ok or (sig in seen and _has_free_text(form, res.answers)):
                 rejected += 1
                 continue
             seen.add(sig)

@@ -277,8 +277,8 @@ def generate(
     base_url: Optional[str] = typer.Option(None, help="AI mode: any OpenAI-compatible base URL."),
     model: Optional[str] = typer.Option(None, help="AI mode: model name."),
     api_key: Optional[str] = typer.Option(None, help="AI mode: API key (better: env var)."),
-    batch_size: int = typer.Option(10, help="AI mode: responses per request."),
-    temperature: float = typer.Option(1.0, help="AI mode: sampling temperature."),
+    batch_size: int = typer.Option(10, min=1, help="AI mode: responses per request."),
+    temperature: Optional[float] = typer.Option(None, help="AI mode: sampling temperature (default: the model's own)."),
 ) -> None:
     """Generate a validated data file, with the random generator or an AI API."""
     with errors():
