@@ -32,7 +32,7 @@ formpilot submit URL --random --dry-run
 
 ## Install
 
-Works on **Windows, macOS and Linux** with Python 3.9 or newer. It is pure Python and needs no browser or driver.
+Works on **Windows, macOS and Linux** with Python 3.9 or newer. It is pure Python and needs no browser or driver, except for forms that need your Google account (see [Forms that need signing in](#forms-that-need-signing-in)).
 
 ### One line (recommended)
 
@@ -50,6 +50,7 @@ The same command works in macOS/Linux terminals and in Windows PowerShell. `uv t
 - **Upgrade:** `uv tool upgrade formpilot` (or `pipx upgrade formpilot`)
 - **A specific version:** `uv tool install formpilot==1.1.0`
 - **Clipboard support:** `uv tool install "formpilot[clipboard]"`
+- **Forms that need a Google account:** `uv tool install "formpilot[browser]"`
 - **Unreleased changes from GitHub:** `uv tool install git+https://github.com/Astitva183/form-autopilot.git`
 - **Don't have uv?** macOS/Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`. Windows: `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`. uv downloads a suitable Python for you if needed.
 
@@ -124,6 +125,7 @@ Every fetch is cached in `./.formpilot/forms/`. When the form has changed since 
 | `submit FORM` | Send responses from `--data FILE`, `--random -n N`, `--profile` or `--set key=value`. |
 | `run NAME` | Submit with a saved preset. `preset save / list / show / delete` manage them. |
 | `links FORM` | Print pre-filled links, one per response, instead of submitting. |
+| `auth login / status / logout` | Your Google account, for forms that need signing in. |
 | `profile show / set / unset / match FORM` | Manage saved personal details. |
 | `providers` | List the AI providers and whether an API key was found for each. |
 
@@ -142,6 +144,7 @@ Every fetch is cached in `./.formpilot/forms/`. When the form has changed since 
 | `--delay 2-6` | Random pause between responses, in seconds (default `1-3`). |
 | `--start-row`, `--limit` | Send only part of the file. |
 | `--resume` | Skip rows a previous run already sent (from the run log). Rows are recognised by content, so you can edit or reorder the file in between. |
+| `--browser` | Send with a real browser and your Google account. `--headless` hides the window. |
 | `--yes` | Skip the confirmation (for cron). |
 
 Each live run appends to a CSV log in `./.formpilot/runs/` (row, time, status, HTTP code, Google's confirmation message).
@@ -329,6 +332,25 @@ formpilot submit URL --profile --set "Which workshop?=Robotics"
 
 Well-known keys (`name`, `email`, `phone`, `college`, `roll_no`, `city`, `company`, `linkedin`…) match the usual ways of asking ("Your full name", "Mobile number", "Enrollment no."). Any other key matches questions that are mostly about it. Questions about someone else ("Father's name", "Emergency contact number") are left alone. The profile lives in `~/.formpilot/profile.yaml`; `FORMPILOT_PROFILE` points to another file.
 
+## Forms that need signing in
+
+Forms that require a Google account, allow one response per person, record verified email addresses or ask for files can't be answered over plain HTTP. For those, formpilot can use a real browser:
+
+```bash
+uv tool install "formpilot[browser]"     # adds Playwright
+formpilot auth login                     # once: sign in to Google in the window that opens
+
+formpilot fetch URL --browser            # read the form with your account
+formpilot submit URL --data answers.json --browser
+```
+
+- It uses your installed Chrome or Edge, with a separate profile in `~/.formpilot/browser`. You sign in by hand in a normal window; formpilot never sees your password. That folder holds a signed-in session, so treat it like a password. `formpilot auth logout` deletes it.
+- After `fetch --browser`, the other commands (`template`, `prompt`, `generate`, `validate`) work with the saved copy of the form.
+- Before clicking anything, formpilot compares what Google filled in with your answers. If anything differs, it stops without sending.
+- **Files:** give a path as the answer, for example `"your_cv": "cv.pdf"`. If the file picker can't be operated, the window waits until you add the file yourself.
+- **CAPTCHA:** formpilot doesn't solve them. It waits until you do.
+- Responses are sent as *you*. Google still allows only one per account where the form says so.
+
 ## Presets
 
 Save a long `submit` line under a short name:
@@ -374,6 +396,7 @@ formpilot/
   validator.py  resolve columns, normalise + check values, walk branching
   payload.py    POST body and pre-filled links
   submitter.py  send with delays, retries, log, resume
+  browser.py    answer in a real browser, signed in (optional)
   gen/          random_gen.py, ai_prompt.py, ai_api.py
   cli.py, wizard.py, display.py, store.py, profile.py, presets.py, templating.py, data_io.py
 ```
@@ -382,8 +405,7 @@ Run the tests with `pip install -e '.[dev]' && pytest`.
 
 ## Limits
 
-- Only forms that accept **anonymous** responses. Forms that require sign-in, limit people to one response, collect verified emails, or are restricted to an organisation can't be submitted over plain HTTP, and formpilot tells you so.
-- **File upload** questions need sign-in, so they are skipped.
+- Without `--browser`, only forms that accept **anonymous** responses: no sign-in, no limit of one response, no verified emails, no organisation-only forms and no **file uploads**. formpilot tells you when a form needs [signing in](#forms-that-need-signing-in).
 - Google can change the page format at any time. If parsing breaks, open an issue with the form link.
 
 ## Use it responsibly

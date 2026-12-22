@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, List, Optional, Tuple
 
 from .data_io import read_text
-from .fetcher import FormError, NetworkError
+from .fetcher import FormError, LoginRequired, NetworkError
 from .schema import Form
 
 
@@ -104,14 +104,17 @@ def diff_forms(old: Form, new: Form) -> List[str]:
     return changes
 
 
-def load_form(ref: str, *, use_cache_on_error: bool = True) -> Tuple[Form, Optional[List[str]], str]:
+def load_form(ref: str, *, use_cache_on_error: bool = True, browser: Any = None,
+              saved_ok: bool = True) -> Tuple[Form, Optional[List[str]], str]:
     """Load a form from a URL (live) or a saved schema JSON file.
 
+    ``browser``: a BrowserSession to read it with, for forms that need an
+    account. Without one, such a form comes from the cache if ``saved_ok``.
     Returns (form, changes since the cached copy or None, source) where source
-    is "file", "live" or "cache".
+    is "file", "live", "cache" (offline) or "saved" (needs an account).
     """
     from .fetcher import form_id_from_url
-    from .parser import fetch_form
+    from .parser import fetch_form, parse_form
 
     is_link = ref.startswith(("http://", "https://"))
     if not is_link and Path(ref).is_file():
@@ -121,13 +124,18 @@ def load_form(ref: str, *, use_cache_on_error: bool = True) -> Tuple[Form, Optio
             raise FormError(f"{ref!r} is not a form link, and there is no such file")
         ref = "https://" + ref  # link pasted without https://
     try:
-        form = fetch_form(ref)
-    except NetworkError:
+        if browser is not None:
+            raw, fbzx, final = browser.read(ref)
+            form = parse_form(raw, final, fbzx)
+        else:
+            form = fetch_form(ref)
+    except (NetworkError, LoginRequired) as e:
+        private = isinstance(e, LoginRequired)
         fid = form_id_from_url(ref)
-        cached = load_cached(fid) if (fid and use_cache_on_error) else None
+        cached = load_cached(fid) if fid and (saved_ok if private else use_cache_on_error) else None
         if cached is None:
             raise
-        return cached, None, "cache"
+        return cached, None, "saved" if private else "cache"
     old = load_cached(form.form_id)
     changes = diff_forms(old, form) if old else None
     with contextlib.suppress(OSError):  # a read-only folder is no reason to stop: this is only a cache

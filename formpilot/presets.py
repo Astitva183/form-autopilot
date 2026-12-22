@@ -36,12 +36,14 @@ class SubmitOptions:
     skip_optional: float = 0.25
     delay: str = "1-3"
     limit: Optional[int] = None
+    browser: bool = False
+    headless: bool = False
 
 
 _TYPES: Dict[str, tuple] = {
     "form": (str,), "data": (str,), "random": (bool,), "n": (int,), "set": (dict,), "profile": (bool,),
     "fill_random": (bool,), "weights": (str,), "seed": (int,), "locale": (str,), "skip_optional": (int, float),
-    "delay": (str, int, float), "limit": (int,),
+    "delay": (str, int, float), "limit": (int,), "browser": (bool,), "headless": (bool,),
 }
 
 

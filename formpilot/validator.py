@@ -12,6 +12,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Protocol, Set, Tuple
 
 from .keys import normalize_label, same_but_typo, signs
@@ -407,6 +408,15 @@ def normalize(f: Field, raw: Any) -> Tuple[Any, List[Issue]]:
             return f"{tm[0]}:{tm[1]:02d}:{tm[2]:02d}", issues
         return f"{tm[0]:02d}:{tm[1]:02d}", issues
 
+    if t == QType.FILE_UPLOAD:  # browser mode: paths of files on this computer
+        s = _as_text(raw) if not isinstance(raw, list) else ""
+        names = [_as_text(x) for x in raw] if isinstance(raw, list) else [s] if Path(s).expanduser().is_file() else s.split(";")
+        files = [Path(name.strip()).expanduser() for name in names if name.strip()]
+        missing = [str(p) for p in files if not p.is_file()]
+        if missing:
+            return err(f"file not found: {', '.join(missing)}")
+        return [str(p.resolve()) for p in files] or None, issues
+
     return err(f"{t.label} questions can't be filled")
 
 
@@ -443,9 +453,11 @@ def columns_taken(form: Form, f: Field, answers: Dict[str, Any]) -> Set[str]:
 # ---------------------------------------------------------------------------
 def validate_row(form: Form, row: Dict[str, Any], index: int = 0, *,
                  filler: Optional[Filler] = None, ctx: Optional[Context] = None,
-                 resolver: Optional[Resolver] = None, defaults: Optional[Dict[str, Any]] = None) -> RowResult:
+                 resolver: Optional[Resolver] = None, defaults: Optional[Dict[str, Any]] = None,
+                 browser: bool = False) -> RowResult:
     """Validate one response. ``defaults`` (e.g. from your profile) fill blank
-    answers; ``filler`` (a RandomFiller) fills what is still blank."""
+    answers; ``filler`` (a RandomFiller) fills what is still blank. ``browser``:
+    it will be sent signed in, which allows files and verified email addresses."""
     res = RowResult(index=index, page_history=[])
     resolver = resolver or Resolver(form)
     ctx = ctx or Context(index=index)
@@ -486,9 +498,12 @@ def validate_row(form: Form, row: Dict[str, Any], index: int = 0, *,
             if f.key in broken:
                 continue
             raw = by_key.get(f.key)
-            if not f.supported:
+            if browser and f.type == QType.EMAIL and form.collect_email == 2:
+                continue  # Google records the address of the signed-in account
+            if not f.supported and not (browser and f.type == QType.FILE_UPLOAD):
                 if f.required:
-                    res.issues.append(Issue("error", f.key, f"required {f.type.label} can't be sent without signing in"))
+                    res.issues.append(Issue("error", f.key, f"required {f.type.label} can't be sent without signing in; "
+                                                            "give a file path and use --browser"))
                 continue
             fill_blank = filler is not None and getattr(filler, "fill_blanks", True)
             if raw == RANDOM or (_blank(raw) and fill_blank and filler.wants(f, res.answers)):
@@ -526,13 +541,13 @@ def validate_row(form: Form, row: Dict[str, Any], index: int = 0, *,
 
 def validate_rows(form: Form, rows: List[Dict[str, Any]], *, filler: Optional[Filler] = None,
                   profile: Optional[Dict[str, Any]] = None, defaults: Optional[Dict[str, Any]] = None,
-                  rng=None) -> List[RowResult]:
+                  rng=None, browser: bool = False) -> List[RowResult]:
     resolver = Resolver(form)
     out = []
     for i, row in enumerate(rows):
         ctx = Context(index=i, profile=profile, rng=rng or getattr(filler, "rng", None),
                       faker=getattr(filler, "faker", None))
-        res = validate_row(form, row, i, filler=filler, ctx=ctx, resolver=resolver, defaults=defaults)
+        res = validate_row(form, row, i, filler=filler, ctx=ctx, resolver=resolver, defaults=defaults, browser=browser)
         res.source_id = row_id(row)
         out.append(res)
     return out

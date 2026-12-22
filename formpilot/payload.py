@@ -60,7 +60,8 @@ def _field_params(f: Field, value, prefill: bool) -> Body:
 def build_body(form: Form, result: RowResult) -> Body:
     body: Body = {}
     for key, value in result.answers.items():
-        body.update(_field_params(form.get_field(key), value, prefill=False))
+        if form.get_field(key).type != QType.FILE_UPLOAD:  # only a browser can add files
+            body.update(_field_params(form.get_field(key), value, prefill=False))
     body["pageHistory"] = ",".join(str(p) for p in (result.page_history or [0]))
     body["fvv"] = "1"
     if form.fbzx:
@@ -71,5 +72,6 @@ def build_body(form: Form, result: RowResult) -> Body:
 def prefill_link(form: Form, result: RowResult) -> str:
     params: Body = {"usp": "pp_url"}
     for key, value in result.answers.items():
-        params.update(_field_params(form.get_field(key), value, prefill=True))
+        if form.get_field(key).type != QType.FILE_UPLOAD:
+            params.update(_field_params(form.get_field(key), value, prefill=True))
     return f"{form.view_url}?{urlencode(params, doseq=True)}"

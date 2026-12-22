@@ -47,3 +47,30 @@ jobs:
       - name: Live fetch of a public demo form (informational)
         continue-on-error: true
         run: formpilot fetch "https://docs.google.com/forms/d/e/1FAIpQLSdwcwvrOeBG200L0tCSUHc1MLebycACWIi3qw0UBK31GE26Yg/viewform"
+
+  browser:   # GitHub's machines come with Chrome
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]   # macOS runners are often unavailable; test there by hand
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      FORMPILOT_NEED_BROWSER: "1"   # a missing browser is a failure here, not a skipped test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: python -m pip install -e ".[dev,browser]"
+      - name: Browser tests
+        run: python -m pytest -q -rs tests/test_browser.py
+      - name: Live demo forms, without submitting (informational)
+        if: success() || failure()
+        continue-on-error: true
+        run: python tests/live_browser_check.py
+        env:
+          PYTHONUTF8: "1"

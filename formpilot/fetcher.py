@@ -81,19 +81,24 @@ def fetch_raw(url: str, http: Optional[httpx.Client] = None) -> Tuple[Any, Optio
             http.close()
 
     final = str(resp.url)
-    if "accounts.google.com" in final or "ServiceLogin" in final:
-        raise LoginRequired(
-            "This form requires signing in to a Google account (or restricts responses to an "
-            "organisation). formpilot only works with forms that accept anonymous responses. "
-            "If you own it, use the link from Send → link icon, not the address of the editor."
-        )
-    if "closedform" in final or "closedform" in resp.text[:5000]:
-        raise FormError("This form is no longer accepting responses.")
-    if resp.status_code == 404:
-        raise FormError("Form not found (404). Check the link.")
-    if resp.status_code == 429 or resp.status_code >= 500:
-        raise NetworkError(f"Google is not answering right now (HTTP {resp.status_code}); try again later")
-    if resp.status_code >= 400:
-        raise FormError(f"Google returned HTTP {resp.status_code}")
+    check_page(final, resp.status_code, resp.text)
     data, fbzx = extract(resp.text)
     return data, fbzx, view_url(final)
+
+
+def check_page(final: str, status: int, text: str) -> None:
+    """Raise an error that explains why this page is not an open form."""
+    if "accounts.google.com" in final or "ServiceLogin" in final:
+        raise LoginRequired(
+            "This form requires signing in to a Google account (or restricts responses to an organisation). "
+            "Use your account with: formpilot auth login, then add --browser. "
+            "If it is your own form, make sure this is the link from Send → link icon, not the address of the editor."
+        )
+    if "closedform" in final or "closedform" in text[:5000]:
+        raise FormError("This form is no longer accepting responses.")
+    if status == 404:
+        raise FormError("Form not found (404). Check the link.")
+    if status == 429 or status >= 500:
+        raise NetworkError(f"Google is not answering right now (HTTP {status}); try again later")
+    if status >= 400:
+        raise FormError(f"Google returned HTTP {status}")

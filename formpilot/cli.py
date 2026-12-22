@@ -10,7 +10,8 @@ from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 import typer
 from rich.markup import escape
 
-from . import __version__, envfile, presets, store
+from . import __version__, browser, envfile, presets, store
+from .browser import BrowserError
 from .data_io import DataError, load_rows, load_yaml, read_text, save_rows
 from .display import console, err, form_markdown, form_overview, issues_table, show_answers, show_body
 from .fetcher import FormError
@@ -35,6 +36,8 @@ profile_app = typer.Typer(help="Your saved details (name, email, phone…), matc
 app.add_typer(profile_app, name="profile")
 preset_app = typer.Typer(help="Saved submit commands, started with `formpilot run NAME`.")
 app.add_typer(preset_app, name="preset")
+auth_app = typer.Typer(help="Your Google account, for forms that need signing in (`--browser`).")
+app.add_typer(auth_app, name="auth")
 
 FORM_HELP = "Form link (…/viewform, forms.gle/…) or a schema .json saved by `fetch --json`."
 
@@ -43,7 +46,7 @@ FORM_HELP = "Form link (…/viewform, forms.gle/…) or a schema .json saved by 
 def errors() -> Iterator[None]:
     try:
         yield
-    except (FormError, DataError, AIError, TemplateError, ValueError) as e:
+    except (FormError, DataError, AIError, TemplateError, BrowserError, ValueError) as e:
         err.print(f"[red]error:[/red] {escape(str(e))}")
         raise typer.Exit(1)
     except OSError as e:  # missing folder for an output file, no permission, disk full...
@@ -55,14 +58,16 @@ def errors() -> Iterator[None]:
         raise typer.Exit(130)
 
 
-def get_form(ref: str, show: bool = False) -> Form:
+def get_form(ref: str, show: bool = False, session: Any = None, saved_ok: bool = True) -> Form:
     with err.status("Reading form…"):
-        form, changes, source = store.load_form(ref)
+        form, changes, source = store.load_form(ref, browser=session, saved_ok=saved_ok)
     if show:
         form_overview(form, changes, source)
     else:
         if source == "cache":
             err.print("[yellow]offline: using the cached copy of this form[/yellow]")
+        if source == "saved":
+            err.print("[dim]this form needs a Google account: using the copy from the last `fetch --browser`[/dim]")
         if changes:
             err.print(f"[yellow]! the form changed since it was last fetched ({len(changes)} change(s)); "
                       f"run `formpilot fetch` to see them[/yellow]")
@@ -72,6 +77,13 @@ def get_form(ref: str, show: bool = False) -> Form:
 def _quote(text: str) -> str:
     """For commands to copy: quote what a shell would split or treat specially."""
     return escape(text if re.fullmatch(r"[\w./:\\~=@%+,-]+", text) else f'"{text}"')
+
+
+def open_browser(wanted: bool, headless: bool) -> Any:
+    """A BrowserSession for a `with` block, or None when browser mode is off."""
+    if not wanted:
+        return contextlib.nullcontext()
+    return browser.session(headless, say=lambda text: err.print(f"[yellow]{escape(text)}[/yellow]"))
 
 
 def load_weights(path: Optional[str]) -> Dict[str, Any]:
@@ -104,14 +116,14 @@ def make_filler(form: Form, weights: Optional[str], seed: Optional[int], locale:
 
 
 def prepare(form: Form, rows: List[Dict[str, Any]], *, filler: Optional[RandomFiller] = None,
-            use_profile: bool = False, sets: Optional[Dict[str, str]] = None) -> List[RowResult]:
+            use_profile: bool = False, sets: Optional[Dict[str, str]] = None, browser: bool = False) -> List[RowResult]:
     profile = load_profile()
     defaults = map_profile(form, profile) if use_profile else {}
     if use_profile and not profile:
         err.print(f"[yellow]profile is empty ({escape(str(profile_path()))}); add details with `formpilot profile set`[/yellow]")
     rows = [{**row, **(sets or {})} for row in rows]
     return validate_rows(form, rows, filler=filler, profile=profile, defaults=defaults,
-                         rng=filler.rng if filler else None)
+                         rng=filler.rng if filler else None, browser=browser)
 
 
 def summary(results: List[RowResult]) -> None:
@@ -135,7 +147,7 @@ MARKS = {"ok": "[green]✓[/green]", "dry-run": "[cyan]·[/cyan]", "skipped": "[
 
 
 def send(form: Form, results: List[RowResult], *, dry_run: bool, delay: Tuple[float, float],
-         log: Path, skip: Optional[Set[int]] = None) -> bool:
+         log: Path, skip: Optional[Set[int]] = None, session: Any = None) -> bool:
     """Send rows with a line of output for each. True when everything got through."""
     done: List[SubmitResult] = []
 
@@ -146,7 +158,8 @@ def send(form: Form, results: List[RowResult], *, dry_run: bool, delay: Tuple[fl
 
     interrupted = False
     try:
-        run_submit(form, results, dry_run=dry_run, delay=delay, log_path=None if dry_run else log, skip=skip, on_result=report)
+        run_submit(form, results, dry_run=dry_run, delay=delay, log_path=None if dry_run else log, skip=skip, on_result=report,
+                   sender=(lambda res: session.submit(form, res)) if session else None)
     except KeyboardInterrupt:
         interrupted = True
     count = {s: sum(r.status == s for r in done) for s in ("ok", "failed", "invalid", "unsure", "dry-run")}
@@ -192,10 +205,12 @@ def fetch(
     form_ref: str = typer.Argument(..., metavar="FORM", help=FORM_HELP),
     json_out: Optional[Path] = typer.Option(None, "--json", help="Save the parsed schema as JSON (reusable offline)."),
     md_out: Optional[Path] = typer.Option(None, "--md", help="Save a Markdown description of the form."),
+    use_browser: bool = typer.Option(False, "--browser", "-b", help="Read a form that needs your Google account (see `auth login`)."),
 ) -> None:
     """Show everything in a form: pages, questions, keys, options, rules, branching."""
     with errors():
-        form = get_form(form_ref, show=True)
+        with open_browser(use_browser, headless=True) as session:
+            form = get_form(form_ref, show=True, session=session)
         if json_out:
             store.save_form(form, json_out)
             console.print(f"[green]schema saved to {escape(str(json_out))}[/green]", soft_wrap=True)
@@ -336,6 +351,7 @@ def validate(
     fix_out: Optional[Path] = typer.Option(None, "--fix", "-o", help="Write cleaned, valid rows to this file."),
     fill_random: bool = typer.Option(False, "--fill-random", help="Fill blank answers with random ones."),
     use_profile: bool = typer.Option(False, "--profile", help="Fill blanks from your saved profile."),
+    use_browser: bool = typer.Option(False, "--browser", "-b", help="Check for `submit --browser`: file paths are allowed."),
     weights: Optional[str] = typer.Option(None, "--weights", "-w"),
     seed: Optional[int] = typer.Option(None),
     quiet: bool = typer.Option(False, "-q", "--quiet", help="Hide auto-fixes."),
@@ -345,7 +361,7 @@ def validate(
         form = get_form(form_ref)
         rows = load_rows(data)
         filler = make_filler(form, weights, seed, None, 0.25, fill_blanks=fill_random)
-        results = prepare(form, rows, filler=filler, use_profile=use_profile)
+        results = prepare(form, rows, filler=filler, use_profile=use_profile, browser=use_browser)
         bad = issues_table(results, show_fixed=not quiet)
         summary(results)
         if fix_out:
@@ -379,6 +395,8 @@ _LOCALE = typer.Option(None, help="Faker locale, e.g. en_IN.")
 _SKIP_OPTIONAL = typer.Option(0.25, min=0, max=1, help="Chance an optional question is left blank (random).")
 _DELAY = typer.Option("1-3", help="Seconds to wait between responses, e.g. 2 or 2-6.")
 _LIMIT = typer.Option(None, min=1, help="Send at most this many rows.")
+_BROWSER = typer.Option(False, "--browser", "-b", help="Send with a real browser and your Google account (see `auth login`).")
+_HEADLESS = typer.Option(False, "--headless", help="With --browser: don't show the window.")
 _DRY_RUN = typer.Option(False, "--dry-run", help="Validate and preview, send nothing.")
 _RESUME = typer.Option(False, "--resume", help="Skip rows a previous run already sent (recognised by content).")
 _YES = typer.Option(False, "--yes", "-y", help="Don't ask for confirmation.")
@@ -401,6 +419,8 @@ def submit(
     delay: str = _DELAY,
     start_row: int = typer.Option(1, min=1, help="First row to send (1-based)."),
     limit: Optional[int] = _LIMIT,
+    use_browser: bool = _BROWSER,
+    headless: bool = _HEADLESS,
     resume: bool = _RESUME,
     yes: bool = _YES,
     show_body_: bool = typer.Option(False, "--show-body", help="Print the raw POST body of the first response."),
@@ -409,23 +429,30 @@ def submit(
     with errors():
         opts = SubmitOptions(form=form_ref, data=data, random=random_, n=n, set=parse_sets(sets), profile=use_profile,
                              fill_random=fill_random, weights=weights, seed=seed, locale=locale,
-                             skip_optional=skip_optional, delay=delay, limit=limit)
+                             skip_optional=skip_optional, delay=delay, limit=limit,
+                             browser=use_browser, headless=headless)
         submit_with(opts, dry_run=dry_run, yes=yes, resume=resume, start_row=start_row, body=show_body_)
 
 
-def plan(opts: SubmitOptions) -> Tuple[Form, List[RowResult]]:
+def plan(opts: SubmitOptions, session: Any = None) -> Tuple[Form, List[RowResult]]:
     """The form and the checked rows that these options describe."""
     parse_delay(opts.delay)
-    form = get_form(opts.form)
+    form = get_form(opts.form, session=session, saved_ok=False)
     rows = _rows_for(form, opts.data, opts.random, opts.n, opts.profile, opts.set)
     filler = make_filler(form, opts.weights, opts.seed, opts.locale, opts.skip_optional,
                          fill_blanks=opts.random or opts.fill_random)
-    return form, prepare(form, rows, filler=filler, use_profile=opts.profile, sets=opts.set)
+    return form, prepare(form, rows, filler=filler, use_profile=opts.profile, sets=opts.set, browser=opts.browser)
 
 
 def submit_with(opts: SubmitOptions, *, dry_run: bool, yes: bool, resume: bool, start_row: int = 1,
                 body: bool = False, log_name: Optional[str] = None) -> None:
-    form, results = plan(opts)
+    with open_browser(opts.browser, opts.headless) as session:
+        _submit_with(opts, session, dry_run, yes, resume, start_row, body, log_name)
+
+
+def _submit_with(opts: SubmitOptions, session: Any, dry_run: bool, yes: bool, resume: bool, start_row: int,
+                 body: bool, log_name: Optional[str]) -> None:
+    form, results = plan(opts, session)
     pause = parse_delay(opts.delay)
     log = store.run_log_path(form, log_name or (Path(opts.data).stem if opts.data else "generated"))
     skip = already_sent(results, log) if resume else set()
@@ -448,9 +475,9 @@ def submit_with(opts: SubmitOptions, *, dry_run: bool, yes: bool, resume: bool, 
     first = next((r for r in todo if r.ok), None)
     if first is None:
         raise ValueError("no valid rows to send")
-    if form.collect_email == 2 and not dry_run:
+    if form.collect_email == 2 and not session and not dry_run:
         err.print("[yellow]this form records verified email addresses, so Google will probably ask for a sign-in "
-                  "and refuse the responses[/yellow]")
+                  "and refuse the responses; use --browser[/yellow]")
     show_answers(form, first)
     if body:
         from .payload import build_body
@@ -460,9 +487,10 @@ def submit_with(opts: SubmitOptions, *, dry_run: bool, yes: bool, resume: bool, 
     to_send = len(todo) - len(bad)
     if not dry_run and not yes:
         secs = f", {pause[0]:g}-{pause[1]:g}s apart" if to_send > 1 else ""
-        if not typer.confirm(f"Submit {to_send} response(s) to “{form.title}”{secs}?"):
+        account = " with your Google account" if session and session.signed_in() else ""
+        if not typer.confirm(f"Submit {to_send} response(s) to “{form.title}”{account}{secs}?"):
             raise typer.Exit(0)
-    if not send(form, todo, dry_run=dry_run, delay=pause, log=log):
+    if not send(form, todo, dry_run=dry_run, delay=pause, log=log, session=session):
         raise typer.Exit(1)
 
 
@@ -503,16 +531,20 @@ def preset_save(
     skip_optional: float = _SKIP_OPTIONAL,
     delay: str = _DELAY,
     limit: Optional[int] = _LIMIT,
+    use_browser: bool = _BROWSER,
+    headless: bool = _HEADLESS,
     force: bool = typer.Option(False, "--force", "-f", help="Replace a preset with the same name."),
 ) -> None:
     """Save a form with its answers and options under a short name. Takes the same options as `submit`."""
     with errors():
         opts = SubmitOptions(form=form_ref, data=data, random=random_, n=n, set=parse_sets(sets), profile=use_profile,
                              fill_random=fill_random, weights=weights, seed=seed, locale=locale,
-                             skip_optional=skip_optional, delay=delay, limit=limit)
+                             skip_optional=skip_optional, delay=delay, limit=limit,
+                             browser=use_browser, headless=headless)
         if presets.path_for(name).exists() and not force:
             raise ValueError(f"there already is a preset called {name!r}; replace it with --force")
-        form, results = plan(opts)  # find mistakes now, not when it runs from cron
+        with open_browser(use_browser, headless=True) as session:
+            form, results = plan(opts, session)  # find mistakes now, not when it runs from cron
         bad = [r for r in results if not r.ok]
         if bad:
             issues_table(bad, show_fixed=False)
@@ -627,6 +659,45 @@ def providers() -> None:
     files = [str(p) for p in envfile.default_paths() if p.is_file()]
     console.print(f"[dim].env files read: {', '.join(files) if files else 'none'}"
                   f"  ·  override the model with --model or FORMPILOT_MODEL[/dim]")
+
+
+# ---------------------------------------------------------------------------
+# Google account for browser mode
+# ---------------------------------------------------------------------------
+@auth_app.command("login")
+def auth_login() -> None:
+    """Sign in to Google once, in your own Chrome or Edge."""
+    with errors():
+        window = browser.start_sign_in()
+        console.print("A browser window opens with a separate profile, just for formpilot. Sign in to Google there.")
+        typer.prompt("When you see Google Forms, press Enter here", default="", show_default=False)
+        browser.finish_sign_in(window, console.print)
+        with browser.session(headless=True) as session:
+            if not session.signed_in():
+                raise BrowserError("no Google session was saved; run `formpilot auth login` again and finish signing in")
+        console.print(f"[green]signed in[/green]  ·  saved in {escape(str(browser.profile_dir()))}", soft_wrap=True)
+        console.print("[dim]Next: formpilot submit FORM --data answers.json --browser[/dim]")
+
+
+@auth_app.command("status")
+def auth_status() -> None:
+    """Show whether formpilot has a Google session."""
+    with errors():
+        signed_in = False
+        if browser.has_profile():
+            with browser.session(headless=True) as session:
+                signed_in = session.signed_in()
+        if not signed_in:
+            console.print("[yellow]not signed in[/yellow]; run: formpilot auth login")
+            raise typer.Exit(1)
+        console.print(f"[green]signed in[/green]  ·  {escape(str(browser.profile_dir()))}", soft_wrap=True)
+
+
+@auth_app.command("logout")
+def auth_logout() -> None:
+    """Delete the saved Google session from this computer."""
+    with errors():
+        console.print("[green]signed out[/green]" if browser.sign_out() else "[dim]there was no saved session[/dim]")
 
 
 # ---------------------------------------------------------------------------

@@ -63,7 +63,7 @@ def parse_delay(spec: str) -> Tuple[float, float]:
     return lo_f, hi_f
 
 
-def _confirmation(text: str) -> Optional[str]:
+def confirmation(text: str) -> Optional[str]:
     for rx in _CONFIRM_RES:
         m = rx.search(text)
         if m:
@@ -92,7 +92,7 @@ def submit_body(http: httpx.Client, form: Form, body: dict) -> Reply:
     if code in (404, 410):
         return Reply("failed", code, "the form no longer exists", stop=True)
     if code == 200:
-        msg = _confirmation(r.text)
+        msg = confirmation(r.text)
         if msg is None and _FORM_AGAIN.search(r.text):
             return Reply("failed", 200, "Google showed the form again instead of accepting the response")
         return Reply("ok", 200, msg or "submitted")
@@ -167,12 +167,13 @@ def run(form: Form, results: Iterable[RowResult], *, dry_run: bool = False,
         delay: Tuple[float, float] = (1.0, 3.0), log_path: Optional[Path] = None,
         skip: Optional[Set[int]] = None, retries: int = 2,
         on_result: Optional[Callable[[SubmitResult], None]] = None,
-        http: Optional[httpx.Client] = None, sleep: Callable[[float], None] = time.sleep,
+        http: Optional[httpx.Client] = None, sender: Optional[Callable[[RowResult], Reply]] = None, sleep: Callable[[float], None] = time.sleep,
         rng: Optional[random.Random] = None) -> List[SubmitResult]:
-    """Send the valid rows. ``skip``: row indexes to leave out, see already_sent()."""
+    """Send the valid rows. ``skip``: row indexes to leave out, see already_sent().
+    ``sender`` sends one row (browser mode); the default posts it over HTTP."""
     rng = rng or random.Random()
     skip = skip or set()
-    own = http is None and not dry_run
+    own = http is None and sender is None and not dry_run
     if own:
         http = client()
     out: List[SubmitResult] = []
@@ -197,10 +198,9 @@ def run(form: Form, results: Iterable[RowResult], *, dry_run: bool = False,
             if not first:
                 sleep(rng.uniform(*delay))
             first = False
-            body = build_body(form, res)
             for attempt in range(retries + 1):
                 try:
-                    reply = submit_body(http, form, body)
+                    reply = sender(res) if sender else submit_body(http, form, build_body(form, res))
                 except KeyboardInterrupt:  # Ctrl+C while Google was answering
                     r = SubmitResult(res.index, False, "unsure", None, f"interrupted; {UNSURE}", _now())
                     _log(log_path, r, res.source_id)

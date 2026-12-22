@@ -52,7 +52,7 @@ def _notes(form: Form, f: Field) -> str:
     if f.column_group is not None:
         bits.append("each column only once")
     if not f.supported:
-        bits.append("needs sign-in, skipped")
+        bits.append("a file path, only with --browser")
     return "; ".join(bits)
 
 
@@ -93,13 +93,13 @@ def form_overview(form: Form, changes: Optional[List[str]] = None, source: str =
         for f in p.fields:
             t.add_row(escape(f.key), escape(f.display_title), f.type.label, "✱" if f.required else "",
                       escape(_format_cell(f)), escape(_notes(form, f)),
-                      style=None if f.supported else "dim strike")
+                      style=None if f.supported else "dim")
         console.print(t)
         for s in p.static_items:
             console.print(f"  [dim]{escape(s)}[/dim]")
     if form.unsupported:
-        console.print(f"[yellow]! {len(form.unsupported)} field(s) can't be filled without signing in "
-                      f"(file upload): {escape(', '.join(f.key for f in form.unsupported))}[/yellow]")
+        console.print(f"[yellow]! {len(form.unsupported)} field(s) need a file, which takes --browser "
+                      f"(signed in): {escape(', '.join(f.key for f in form.unsupported))}[/yellow]")
 
 
 def form_markdown(form: Form) -> str:

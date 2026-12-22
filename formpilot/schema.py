@@ -163,6 +163,8 @@ class Field:
             return "HH:MM:SS (duration)" if self.time_is_duration else "HH:MM (24h)"
         if t == QType.EMAIL:
             return "email address"
+        if t == QType.FILE_UPLOAD:
+            return "file path(s)"
         if self.multi:
             return "list of options"
         if self.is_choice:
