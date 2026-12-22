@@ -37,7 +37,7 @@ from .validator import RowResult
 
 SIGN_IN_URL = "https://accounts.google.com/ServiceLogin?continue=https://docs.google.com/forms/"
 LINK_LIMIT = 7000  # Google answers HTTP 400 above about 8,000 characters
-PAGE_WAIT = 30.0
+PAGE_WAIT = 90.0  # Google's pages are heavy; slow connections need this
 PERSON_WAIT = 300.0  # for things only you can do: a CAPTCHA, picking a file
 
 
@@ -135,6 +135,7 @@ _STATE = """() => {
   const history = document.querySelector('input[name="pageHistory"]');
   return {
     url: location.href,
+    parsed: document.readyState !== 'loading',
     ready: document.readyState === 'complete',
     history: history ? history.value : null,
     alerts: [...document.querySelectorAll('[role="alert"]')].filter(shown).map(e => e.innerText.trim()).filter(Boolean),
@@ -175,6 +176,12 @@ class BrowserSession:
         self.page = context.pages[0] if context.pages else context.new_page()
         self.headless = headless
         self.say = say
+        self.posted = False  # did the browser send the form since the last click?
+
+        def watch(request: Any) -> None:
+            if request.method == "POST" and urlsplit(request.url).path.endswith("/formResponse"):
+                self.posted = True
+        context.on("request", watch)
 
     def signed_in(self) -> bool:
         return any(c["name"] in ("SID", "__Secure-1PSID") for c in self.context.cookies("https://docs.google.com"))
@@ -182,7 +189,7 @@ class BrowserSession:
     # -- reading a form -----------------------------------------------------
     def read(self, url: str) -> Tuple[Any, Optional[str], str]:
         """Like fetcher.fetch_raw(), with your account."""
-        r = self._open(view_url(url))
+        r = self._open(view_url(url), "commit")  # its data is in the HTML; scripts and images can wait
         final, text = self.page.url, r.text() if r else ""
         if "accounts.google.com" in final:
             raise FormError("This form needs a Google account. Sign in once with: formpilot auth login")
@@ -193,11 +200,11 @@ class BrowserSession:
         data, fbzx = extract(text)
         return data, fbzx, view_url(final)
 
-    def _open(self, url: str) -> Any:
+    def _open(self, url: str, until: str = "load") -> Any:
         from playwright.sync_api import Error
 
         try:
-            return self.page.goto(url, wait_until="load", timeout=PAGE_WAIT * 1000)
+            return self.page.goto(url, wait_until=until, timeout=PAGE_WAIT * 1000)
         except Error as e:
             raise BrowserError(f"could not open the form: {_first_line(e)}") from None
 
@@ -228,7 +235,7 @@ class BrowserSession:
                 button = self.page.get_by_role("button", name="Submit" if last else "Next", exact=True)
                 if button.count() != 1:
                     return Reply("failed", None, f"found no {'Submit' if last else 'Next'} button on page {number + 1}; nothing was sent", stop=True)
-                clicked_submit = last
+                clicked_submit, self.posted = last, False
                 button.click(timeout=PAGE_WAIT * 1000)
                 reply = self._after_click(None if last else ",".join(map(str, res.page_history[:i + 2])))
                 if reply:
@@ -236,7 +243,7 @@ class BrowserSession:
             raise AssertionError("unreachable")  # pragma: no cover
         except (Error, BrowserError) as e:
             closed = self.page.is_closed()
-            if clicked_submit:
+            if clicked_submit and self.posted:
                 return Reply("unsure", None, f"the browser stopped answering ({_first_line(e)}); {UNSURE}", stop=closed)
             return Reply("failed", None, f"{_first_line(e)}; nothing was sent", stop=closed)
 
@@ -266,15 +273,17 @@ class BrowserSession:
                     self.say("Google asks for a CAPTCHA: please solve it in the browser window.")
                     asked, end = True, time.monotonic() + PERSON_WAIT
                 continue
-            if submitting and now["ready"] and now["history"] is None and urlsplit(now["url"]).path.endswith("/formResponse"):
+            if submitting and now["parsed"] and now["history"] is None and urlsplit(now["url"]).path.endswith("/formResponse"):
                 return Reply("ok", 200, confirmation(self.page.content()) or "submitted")
-            if not submitting and now["history"] == next_history:
+            # "ready": before Google's scripts have loaded, a click on the next button does nothing
+            if not submitting and now["ready"] and now["history"] == next_history:
                 return None
             if now["alerts"]:
                 return Reply("failed", None, f"the form did not accept it: {' / '.join(dict.fromkeys(now['alerts']))[:200]}")
-        if submitting:
+        if submitting and self.posted:
             return Reply("unsure", None, f"no confirmation from Google after {PAGE_WAIT:g}s; {UNSURE}")
-        return Reply("failed", None, f"the next page did not open within {PAGE_WAIT:g}s; nothing was sent")
+        what = "the Submit button did not react" if submitting else "the next page did not open"
+        return Reply("failed", None, f"{what} within {PAGE_WAIT:g}s; nothing was sent")
 
     # -- what a link can't fill in ---------------------------------------------
     def _question(self, f: Field) -> Any:

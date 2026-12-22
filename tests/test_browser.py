@@ -19,6 +19,7 @@ from formpilot.validator import validate_row, validate_rows
 SECTION = [900, "Page two", None, 8, None, None]
 FORM = make_form(text_q(1, "Name"), choice_q(2, "Topics", ["A", "B"], kind=4, other=True), SECTION, text_q(3, "Comment", required=0),
                  [4, "Day", None, 9, [[104, None, 1, None, None, None, None, [0, 1]]]])
+ONE_PAGE = make_form(text_q(1, "Name"))
 UPLOAD = make_form(text_q(1, "Name"), [2, "Your CV", None, 13, [[102, None, 1]]])
 ROW = {"name": "Ann & Bob", "topics": ["A", "My own"], "comment": "two\nlines", "day": "2026-12-17"}
 
@@ -177,6 +178,8 @@ class FakeGoogle:
 
     def __call__(self, route):
         url, post = urlsplit(route.request.url), route.request.post_data
+        if url.path.endswith("/slow.png"):
+            return None  # never answered, like a stalled connection
         if url.path.endswith("/picker"):
             return route.fulfill(content_type="text/html", body="<input type=file multiple onchange=\"parent.added(this.files.length)\">")
         if self.redirect:  # Playwright doesn't hand redirects back to us, so change the address in the page
@@ -311,8 +314,16 @@ def test_closing_the_window_stops_the_run(google, shared_session):
         shared_session.page = shared_session.context.new_page()
 
 
-def test_reading_a_form(google, shared_session):
-    google()
+def test_a_submit_button_that_does_nothing_is_not_unsure(google):
+    fake, submit = google(ONE_PAGE)
+    fake.extra = "<script>go = () => {}</script>"
+    reply = submit({"name": "Ann"})
+    assert reply.status == "failed" and "did not react" in reply.message and fake.sent == []
+
+
+def test_reading_a_form_does_not_wait_for_images(google, shared_session):
+    fake, _ = google()
+    fake.extra = "<img src=/slow.png>"
     data, _, final = shared_session.read("https://docs.google.com/forms/d/e/T/viewform")
     assert data[0] is None and final == "https://docs.google.com/forms/d/e/T/viewform"
 
