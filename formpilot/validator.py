@@ -8,18 +8,16 @@ link builder and the submitter consume.
 from __future__ import annotations
 
 import datetime as dt
-import difflib
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Protocol, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Protocol, Set, Tuple
 
-from .keys import normalize_label
+from .keys import normalize_label, same_but_typo, signs
 from .schema import SUBMIT, Field, Form, QType, Validation
 from .templating import RANDOM, Context, TemplateError, render
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 URL_RE = re.compile(r"^(https?://)?[\w-]+(\.[\w-]+)+(:\d+)?(/\S*)?$", re.I)
-MULTI_SPLIT = re.compile(r"\s*[;|\n]\s*")
 
 
 class Filler(Protocol):  # implemented by gen.random_gen.RandomFiller
@@ -54,35 +52,77 @@ class RowResult:
 # ---------------------------------------------------------------------------
 # column names -> field keys
 # ---------------------------------------------------------------------------
+@dataclass
+class Columns:
+    """How one set of data columns maps to questions."""
+    keys: Dict[str, str]  # column -> field key
+    unknown: List[str]
+    duplicate: Dict[str, str]  # ignored column -> the column that already answers that question
+
+
 class Resolver:
+    """Finds the question a column (or a weights/profile key) refers to."""
+
     def __init__(self, form: Form):
         self.form = form
         self.exact: Dict[str, str] = {}
-        self.loose: Dict[str, str] = {}
-        title_count: Dict[str, int] = {}
+        titles: Dict[str, Set[str]] = {}
+        keys: Dict[str, Set[str]] = {}
+        rows: Dict[str, Set[str]] = {}
+
+        def add(level: Dict[str, Set[str]], label: str, key: str) -> None:
+            if label:  # a title made of emoji only has no label
+                level.setdefault(label, set()).add(key)
+
         for f in form.fields:
-            title_count[normalize_label(f.title)] = title_count.get(normalize_label(f.title), 0) + 1
-        for f in form.fields:
-            self.exact[f.key] = f.key
-            self.exact[f.param] = f.key
-            self.exact[str(f.entry_id)] = f.key
-            self.loose[normalize_label(f.key)] = f.key
+            for name in (f.key, f.param, str(f.entry_id)):
+                self.exact[name] = f.key
+            add(keys, normalize_label(f.key), f.key)
+            add(titles, normalize_label(f.display_title), f.key)
             if f.row:
-                self.loose[normalize_label(f"{f.title} {f.row}")] = f.key
-                self.loose.setdefault(normalize_label(f.row), f.key)
-            elif title_count[normalize_label(f.title)] == 1:
-                self.loose[normalize_label(f.title)] = f.key
-        self.loose.setdefault("email address", "email")
+                add(rows, normalize_label(f.row), f.key)
+        if "email" in self.exact:
+            add(titles, "email address", "email")
+        # most specific first; a label shared by several questions is not a match
+        self.levels = [{label: next(iter(k)) for label, k in level.items() if len(k) == 1}
+                       for level in (titles, keys, rows)]
+        self._columns: Dict[Tuple[str, ...], Columns] = {}
+
+    def _loose(self, column: str) -> Optional[str]:
+        n = normalize_label(column)
+        return next((level[n] for level in self.levels if n in level), None)
+
+    def _typo(self, column: str) -> Optional[str]:
+        found = {key for level in self.levels[:2] for label, key in level.items() if same_but_typo(column, label)}
+        return found.pop() if len(found) == 1 else None
 
     def resolve(self, column: str) -> Optional[str]:
         col = str(column).strip()
-        if col in self.exact:
-            return self.exact[col]
-        n = normalize_label(col)
-        if n in self.loose:
-            return self.loose[n]
-        close = difflib.get_close_matches(n, list(self.loose), n=1, cutoff=0.88)
-        return self.loose[close[0]] if close else None
+        return self.exact.get(col) or self._loose(col) or self._typo(col)
+
+    def columns(self, names: Iterable[str]) -> Columns:
+        """Map a whole row's columns. Better matches claim a question first."""
+        names = tuple(str(n) for n in names)
+        if names in self._columns:
+            return self._columns[names]
+        out = Columns({}, [], {})
+        owner: Dict[str, str] = {}
+        todo = [n for n in names if not n.startswith("_")]
+        for find in (self.exact.get, self._loose, self._typo):
+            left = []
+            for n in todo:
+                key = find(n.strip())
+                if key is None:
+                    left.append(n)
+                elif key in owner:
+                    out.duplicate[n] = owner[key]
+                else:
+                    owner[key] = n
+                    out.keys[n] = key
+            todo = left
+        out.unknown = todo
+        self._columns[names] = out
+        return out
 
 
 # ---------------------------------------------------------------------------
@@ -101,24 +141,72 @@ def match_option(f: Field, text: str) -> Tuple[Optional[str], Optional[str]]:
     choices = f.choices
     if text in choices:
         return text, None
+    low = text.strip().casefold()
     for c in choices:
-        if c.strip().casefold() == text.strip().casefold():
+        if c.strip().casefold() == low:
             return c, None
-    n = normalize_label(text)
-    if n:
-        for c in choices:
-            if normalize_label(c) == n:
-                return c, f"{text!r} -> {c!r}"
     try:  # 4.0 -> "4" on scales
         num = float(text)
         if num.is_integer() and str(int(num)) in choices:
             return str(int(num)), None
-    except ValueError:
+    except (ValueError, OverflowError):
         pass
-    close = difflib.get_close_matches(text, choices, n=1, cutoff=0.8)
-    if close:
-        return close[0], f"{text!r} -> {close[0]!r}"
+    n, s = normalize_label(text), signs(text)
+    if n:
+        same = [c for c in choices if normalize_label(c) == n and signs(c) == s]
+        close = same or [c for c in choices if same_but_typo(text, c)]
+        if len(close) == 1:  # two equally good candidates: don't guess
+            return close[0], f"{text!r} -> {close[0]!r}"
     return None, None
+
+
+_SEP = re.compile(r"[;|\n,]")
+
+
+def split_choices(f: Field, text: str) -> List[str]:
+    """Split a checkbox cell: "A; B", "A | B", one per line, or "A, B" as Google
+    Sheets writes it. Options that contain a separator themselves stay whole."""
+    pieces, seps, pos = [], [], 0
+    for m in _SEP.finditer(text):
+        pieces.append((pos, m.start()))
+        seps.append(m.group())
+        pos = m.end()
+    pieces.append((pos, len(text)))
+
+    def is_option(part: str) -> bool:
+        n = normalize_label(part)
+        return any(part.casefold() == c.strip().casefold() or (n and n == normalize_label(c) and signs(part) == signs(c))
+                   for c in f.choices)
+
+    out: List[str] = []
+    rest: List[Tuple[int, int]] = []  # pieces that are no option: typos or "Other" text
+
+    def flush() -> None:
+        # commas belong to the text ("Milk, no sugar"); ; | and line breaks separate
+        group: List[Tuple[int, int]] = []
+        for k, piece in enumerate(rest):
+            group.append(piece)
+            if k + 1 == len(rest) or text[piece[1]] != ",":
+                parts = [text[a:b].strip() for a, b in group]
+                known = all(match_option(f, p)[0] is not None for p in parts if p)
+                out.extend(parts if known else [text[group[0][0]:group[-1][1]].strip()])
+                group = []
+        rest.clear()
+
+    i = 0
+    while i < len(pieces):
+        for j in range(len(pieces), i, -1):  # longest first: "Yes, please" before "Yes"
+            part = text[pieces[i][0]:pieces[j - 1][1]].strip()
+            if part and is_option(part):
+                flush()
+                out.append(part)
+                i = j
+                break
+        else:
+            rest.append(pieces[i])
+            i += 1
+    flush()
+    return [p for p in out if p]
 
 
 def check_validation(v: Optional[Validation], text: str) -> Optional[str]:
@@ -250,8 +338,7 @@ def normalize(f: Field, raw: Any) -> Tuple[Any, List[Issue]]:
         if isinstance(raw, list):
             items = [_as_text(x) for x in raw]
         else:
-            s = _as_text(raw)
-            items = [s] if s in f.choices else [x for x in MULTI_SPLIT.split(s) if x]
+            items = split_choices(f, _as_text(raw))
         picked: List[str] = []
         other: List[str] = []
         for it in items:
@@ -346,19 +433,23 @@ def validate_row(form: Form, row: Dict[str, Any], index: int = 0, *,
     ctx = ctx or Context(index=index)
 
     by_key: Dict[str, Any] = {}
+    broken = set()  # questions whose placeholder failed; reported once
+    cols = resolver.columns(row)
     for col, val in row.items():
-        if str(col).startswith("_"):
-            continue
-        key = resolver.resolve(col)
+        key = cols.keys.get(str(col))
         if key is None:
-            res.issues.append(Issue("warning", str(col), "unknown column, ignored"))
             continue
-        if key != col and key in row:
-            continue  # the exact key wins over a looser duplicate
         try:
             by_key[key] = render(val, ctx)
         except TemplateError as e:
             res.issues.append(Issue("error", key, str(e)))
+            broken.add(key)
+    for col in cols.unknown:
+        if not _blank(row.get(col)):
+            res.issues.append(Issue("warning", col, "unknown column, ignored"))
+    for col, winner in cols.duplicate.items():
+        if not _blank(row.get(col)):
+            res.issues.append(Issue("warning", col, f"ignored: {winner!r} already answers this question"))
 
     for key, val in (defaults or {}).items():
         if _blank(by_key.get(key)):
@@ -374,6 +465,8 @@ def validate_row(form: Form, row: Dict[str, Any], index: int = 0, *,
         nxt = p.default_next(n_pages)
         for f in p.fields:
             used.add(f.key)
+            if f.key in broken:
+                continue
             raw = by_key.get(f.key)
             if not f.supported:
                 if f.required:

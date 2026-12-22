@@ -65,3 +65,17 @@ def people_raw():
 @pytest.fixture
 def people():
     return parse_form(people_raw(), fbzx="3")
+
+
+# small hand-made forms ------------------------------------------------------
+def make_form(*items):
+    return parse_form([None, ["d", list(items)] + [None] * 6 + ["T", 73, [None] * 3 + [1]], "/f", "x"] + [None] * 10 + ["e/T"])
+
+
+def text_q(i, title, rule=None, required=1):
+    return [i, title, None, 0, [[100 + i, None, required, None, rule]]]
+
+
+def choice_q(i, title, options, kind=2, required=1, other=False, rule=None):
+    opts = [[o] for o in options] + ([["", None, None, None, 1]] if other else [])
+    return [i, title, None, kind, [[100 + i, opts, required, None, rule]]]

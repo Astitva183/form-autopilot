@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import yaml
 
@@ -68,14 +68,36 @@ def save_profile(data: Dict[str, Any], path: Optional[str] = None) -> Path:
     return p
 
 
-def _score(title: str, phrase: str) -> float:
-    if not phrase:
-        return 0.0
-    if title == phrase:
+# words that say nothing about what is asked
+_FILLER = set("""a an the of to in on at for is are and or as per your you yours my me i we us our please kindly enter
+write type give provide fill mention tell share what whats which where how do does did have has with here below this it
+no number num id details full complete current present permanent valid official personal active own live living based
+residence records record block capital letters only required optional if any applicable""".split())
+# the question is about somebody or something else
+_SOMEONE_ELSE = set("""father mother parent parents guardian spouse husband wife partner child son daughter brother sister
+sibling friend friends emergency nominee referrer referral reference referee supervisor manager teacher professor
+instructor mentor hod principal coordinator pet dog cat event project team product course file user username nick
+nickname bank account branch hotel hospital doctor previous last other secondary alternate alternative""".split())
+
+
+def _aliases(pkey: str) -> List[str]:
+    label = normalize_label(pkey)
+    return ALIASES.get(label.replace(" ", "_"), []) + [label]
+
+
+def _score(title: str, pkey: str) -> float:
+    """How well a profile entry answers a question: the share of the title's
+    meaningful words that its phrases cover. 0 when it asks about someone else."""
+    phrases = [normalize_label(p) for p in _aliases(pkey)]
+    if title in phrases:
         return 1.0
-    if re.search(rf"\b{re.escape(phrase)}\b", title):
-        return 0.6 + 0.4 * len(phrase) / max(len(title), 1)
-    return 0.0
+    words = title.split()
+    known = {w for p in phrases for w in p.split()}
+    if any(w in _SOMEONE_ELSE and w not in known for w in words):
+        return 0.0
+    covered = {w for p in phrases if re.search(rf"\b{re.escape(p)}\b", title) for w in p.split()}
+    content = [w for w in words if w not in _FILLER or w in covered]
+    return sum(w in covered for w in content) / len(content) if content else 0.0
 
 
 def map_profile(form: Form, profile: Dict[str, Any]) -> Dict[str, Any]:
@@ -85,21 +107,19 @@ def map_profile(form: Form, profile: Dict[str, Any]) -> Dict[str, Any]:
         return out
     for f in form.fillable:
         if f.type == QType.EMAIL:
-            if "email" in profile:
-                out[f.key] = profile["email"]
+            mail = next((v for k, v in profile.items() if "email" in _aliases(k)), None)
+            if mail:
+                out[f.key] = mail
             continue
         if f.row or f.type in (QType.LINEAR_SCALE, QType.RATING):
             continue
         title = normalize_label(f.title)
-        best, best_score = None, 0.0
+        best, best_score = None, 0.5  # more than half of the question must be about it
         for pkey in profile:
-            phrases = ALIASES.get(pkey, []) + [normalize_label(pkey)]
-            s = max(_score(title, normalize_label(ph)) for ph in phrases)
-            if normalize_label(pkey) == normalize_label(f.key):
-                s = 1.0
+            s = 1.0 if normalize_label(pkey) == normalize_label(f.key) else _score(title, pkey)
             if s > best_score:
                 best, best_score = pkey, s
-        if best is None or best_score < 0.6:
+        if best is None:
             continue
         value = profile[best]
         if f.is_choice and not f.multi:
