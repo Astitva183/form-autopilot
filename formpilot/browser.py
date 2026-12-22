@@ -26,7 +26,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 from urllib.parse import urlsplit
 
 from .fetcher import FormError, check_page, extract, view_url
@@ -176,6 +176,7 @@ class BrowserSession:
         self.page = context.pages[0] if context.pages else context.new_page()
         self.headless = headless
         self.say = say
+        self.started: Set[str] = set()  # forms filled in here; a draft of one of them is our own
         self.posted = False  # did the browser send the form since the last click?
 
         def watch(request: Any) -> None:
@@ -215,6 +216,12 @@ class BrowserSession:
         link, typed = split_answers(form, res)
         try:
             r = self._open(link)
+            draft = _DRAFT.search(r.text() if r else "")
+            if draft:  # Google then ignores the link's answers
+                problem = None if form.form_id in self.started else foreign_draft(form, res, draft.group(1))
+                if problem:
+                    return Reply("failed", r.status, problem, stop=True)
+                r = self._open(link + "&srd=true")  # like "Continue" in Google's question: start again from the link
         except BrowserError as e:
             closed = self.page.is_closed()  # you closed the window: don't carry on
             return Reply("failed", None, "the browser window was closed" if closed else str(e), retry=not closed, stop=closed)
@@ -225,6 +232,7 @@ class BrowserSession:
         if problem:
             return Reply("failed", r.status if r else None, problem, stop=True)
 
+        self.started.add(form.form_id)
         clicked_submit = False
         try:
             for i, number in enumerate(res.page_history):
@@ -311,7 +319,8 @@ class BrowserSession:
             return int(question.get_by_role("button", name=re.compile("remove", re.I)).count())
 
         try:
-            question.get_by_role("button", name=re.compile("add file", re.I)).click(timeout=10_000)
+            # not by role name: Google names this button after the question
+            question.locator('[role="button"][aria-label="Add File" i]').click(timeout=10_000)
             self._pick_files(files)
             wait = 120.0
         except (Error, BrowserError):
@@ -377,6 +386,29 @@ def split_answers(form: Form, res: RowResult) -> Tuple[str, Dict[str, str]]:
         longest = max(texts, key=lambda k: len(answers[k].encode("utf-8")))
         texts.remove(longest)
         typed[longest] = answers.pop(longest)
+
+
+_DRAFT = re.compile(r'data-draft-response="([^"]+)"')
+
+
+def foreign_draft(form: Form, res: RowResult, raw: str) -> Optional[str]:
+    """Google saves unfinished answers for signed-in people. Returns None if the
+    draft only holds these same answers (an interrupted attempt), else a problem."""
+    problem = ("Google holds an unfinished draft of this form for your account{}, and sending would replace it. Open the form in "
+               "your browser, finish it or use “Clear form”, and try again. Nothing was sent")
+    fields = {f.entry_id: f for f in form.fields}
+    try:
+        entries = json.loads("[" + html.unescape(raw).split("%.@.", 1)[1])[6] or []
+        for e in entries:
+            f, files = fields.get(e[6]), [str(x[0][1]) for x in e[4] or []] if len(e) > 4 else []
+            answer = res.answers.get(f.key, []) if f else []
+            want = answer if isinstance(answer, list) else [answer]
+            same = sorted(files) == sorted(Path(w).name for w in want) if files else bool(f) and _same(f, want, e[2] or [])
+            if not same:
+                return problem.format(f" (with an answer to “{f.display_title}”)" if f else "")
+    except (ValueError, TypeError, IndexError, KeyError):
+        return problem.format("")
+    return None
 
 
 _PARTIAL = re.compile(r'name="partialResponse"\s+value="([^"]*)"')

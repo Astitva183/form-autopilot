@@ -347,7 +347,8 @@ formpilot submit URL --data answers.json --browser
 - It uses your installed Chrome or Edge, with a separate profile in `~/.formpilot/browser`. You sign in by hand in a normal window; formpilot never sees your password. That folder holds a signed-in session, so treat it like a password. `formpilot auth logout` deletes it.
 - After `fetch --browser`, the other commands (`template`, `prompt`, `generate`, `validate`) work with the saved copy of the form.
 - Before clicking anything, formpilot compares what Google filled in with your answers. If anything differs, it stops without sending.
-- **Files:** give a path as the answer, for example `"your_cv": "cv.pdf"`. If the file picker can't be operated, the window waits until you add the file yourself.
+- **Files:** give a path as the answer, for example `"your_cv": "cv.pdf"`. Google first puts the file into your own Drive and sends the form's owner a copy. If the file picker can't be operated, the window waits until you add the file yourself.
+- **Drafts:** Google saves unfinished answers when you're signed in. formpilot replaces a draft that it left behind itself, for example after an interrupted run. If the draft holds other answers, it stops and leaves the draft alone.
 - **CAPTCHA:** formpilot doesn't solve them. It waits until you do.
 - Responses are sent as *you*. Google still allows only one per account where the form says so.
 

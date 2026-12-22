@@ -12,7 +12,7 @@ from conftest import choice_q, make_form, text_q
 from typer.testing import CliRunner
 
 from formpilot import browser, cli, store
-from formpilot.browser import check_prefilled, split_answers
+from formpilot.browser import check_prefilled, foreign_draft, split_answers
 from formpilot.payload import build_body, prefill_link
 from formpilot.validator import validate_row, validate_rows
 
@@ -59,6 +59,33 @@ def test_an_old_draft_is_not_sent_along():
     data = partial(FORM, split_answers(FORM, res)[0])
     data[0].append([None, 103, ["written last week"], 0])
     assert "already holds other answers (Comment)" in check_prefilled(FORM, res, as_page(data), {})
+
+
+def saved_draft(*entries):
+    """data-draft-response as Google writes it (copied from a real form)."""
+    data = [1797959230716, 1797959238505, None, "-89017", None, list(entries), "me@example.com", None, False]
+    return html.escape('%.@."me@example.com",' + json.dumps(data)[1:], quote=True)
+
+
+def text_entry(entry, *values):
+    return [None, None, list(values), False, None, None, entry]
+
+
+def file_entry(entry, name):
+    return [None, None, None, False, [[["1eDZRQ", name, "text/plain"]]], None, entry]
+
+
+def test_only_our_own_draft_may_be_replaced(tmp_path):
+    cv = tmp_path / "cv.pdf"
+    cv.write_text("x")
+    res = validate_row(UPLOAD, {"name": "Ann", "your_cv": str(cv)}, browser=True)
+    ours = [saved_draft(), saved_draft(text_entry(101, "Ann")), saved_draft(text_entry(101, "Ann"), file_entry(102, "cv.pdf"))]
+    assert [foreign_draft(UPLOAD, res, d) for d in ours] == [None] * 3
+    for entry, title in [(text_entry(101, "Typed by hand"), "Name"), (file_entry(102, "other.pdf"), "Your CV")]:
+        assert f"“{title}”" in foreign_draft(UPLOAD, res, saved_draft(entry))
+    assert "unfinished draft" in foreign_draft(UPLOAD, res, saved_draft(text_entry(999, "deleted question")))
+    assert "unfinished draft" in foreign_draft(UPLOAD, res, "a new format")
+    assert foreign_draft(FORM, validate_row(FORM, ROW), saved_draft(text_entry(102, "My own", "A"), text_entry(104, "2026-12-17"))) is None
 
 
 def test_long_texts_are_left_for_typing():
@@ -174,7 +201,7 @@ class FakeGoogle:
     def __init__(self, form):
         self.form, self.sent, self.steps = form, [], 0
         self.change = lambda data: data
-        self.redirect = self.on_submit = self.alert = self.extra = None
+        self.redirect = self.on_submit = self.alert = self.extra = self.draft = None
 
     def __call__(self, route):
         url, post = urlsplit(route.request.url), route.request.post_data
@@ -186,6 +213,10 @@ class FakeGoogle:
             return route.fulfill(content_type="text/html",
                                  body=f"<script>history.replaceState(null, '', '/forms/d/e/T{self.redirect}')</script>blocked")
         if post is None:
+            if "srd=true" in url.query:
+                self.draft = None
+            if self.draft:  # Google ignores the link's answers then
+                return self.show(route, 0, "0", [None, None, "-123"])
             if url.path.endswith("/viewform"):
                 return self.show(route, 0, "0", self.change(partial(self.form, route.request.url)))
             return route.fulfill(status=404, body="unexpected request")
@@ -204,13 +235,13 @@ class FakeGoogle:
         page, last = self.form.pages[number], number == len(self.form.pages) - 1
         rows = "".join(f'<div data-params="%.@.[{f.entry_id - 100},&quot;{f.title}&quot;,null,1,[[{f.entry_id},null,true]]]">'
                        f'<textarea name="typed.{f.entry_id}"></textarea>'
-                       + ("<div role=button onclick=\"document.body.insertAdjacentHTML('beforeend','<iframe src=/picker></iframe>')\">Add file</div>"
+                       + (f"<b id=t{f.entry_id}>{f.title}</b><div role=button aria-label='Add File' aria-labelledby=t{f.entry_id} onclick=\"document.body.insertAdjacentHTML('beforeend','<iframe src=/picker></iframe>')\">Add file</div>"
                           "<span id=files></span>" if f.type == 13 else "") + "</div>" for f in page.fields)
         script = f"var FB_PUBLIC_LOAD_DATA_ = {json.dumps([None, ['d', []], '/f', 'T'])};</script>"
         route.fulfill(content_type="text/html; charset=utf-8", body=f"""<!doctype html><script>{script}
           <script>function added(n){{ files.innerHTML = '<button type=button aria-label="Remove file">x</button>'.repeat(n) }}
           function go(next){{ const f = document.forms[0]; if (next) f.insertAdjacentHTML('beforeend','<input name=continue value=1>'); f.submit() }}</script>
-          <form method=post action="/forms/d/e/T/formResponse?hl=en">{rows}{as_page(data)}
+          <form method=post action="/forms/d/e/T/formResponse?hl=en" data-draft-response="{self.draft or ''}">{rows}{as_page(data)}
           <input type=hidden name=pageHistory value="{history}"></form>
           <div role=button onclick="go({int(not last)})">{'Submit' if last else 'Next'}</div>
           {f'<div role=alert>{alert}</div>' if alert else ''}{self.extra or ''}""")
@@ -235,6 +266,7 @@ def google(shared_session, monkeypatch):
     monkeypatch.setattr(browser, "PAGE_WAIT", 5.0)
 
     def start(form=FORM):
+        shared_session.started.clear()
         fake = FakeGoogle(form)
         shared_session.context.unroute_all()
         shared_session.context.route("https://docs.google.com/**", fake)
@@ -292,6 +324,27 @@ def test_a_file_is_added(google, tmp_path):
     cv.write_text("x")
     fake, submit = google(UPLOAD)
     assert submit({"name": "Ann", "your_cv": str(cv)}).status == "ok" and len(fake.sent) == 1
+
+
+def test_an_interrupted_attempt_can_be_repeated(google):
+    fake, submit = google()
+    fake.draft = saved_draft(text_entry(101, ROW["name"]))
+    assert submit().status == "ok" and "Ann & Bob" in fake.sent[0]["partialResponse"]
+
+
+def test_a_draft_typed_by_hand_is_kept(google):
+    fake, submit = google()
+    fake.draft = mine = saved_draft(text_entry(101, "Typed by hand"))
+    reply = submit()
+    assert reply.stop and "“Name”" in reply.message and fake.sent == [] and fake.draft == mine
+
+
+def test_a_failed_row_does_not_block_the_next_one(google):
+    fake, submit = google()
+    fake.alert = "This is a required question"
+    assert submit().status == "failed"
+    fake.alert, fake.draft = None, saved_draft(text_entry(101, ROW["name"]))
+    assert submit({**ROW, "name": "Zoe"}).status == "ok" and "Zoe" in fake.sent[0]["partialResponse"]
 
 
 def test_captcha_is_left_to_a_person(google):

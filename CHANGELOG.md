@@ -8,6 +8,7 @@ Browser mode for forms that need a Google account, presets, and a full review of
 - `submit --browser` answers a form in your Chrome or Edge, signed in as you: forms that require an account, allow one response, record verified emails or ask for files
 - `auth login` (sign in once), `auth status`, `auth logout`; `fetch --browser` reads private forms
 - Nothing is clicked unless Google shows exactly your answers; CAPTCHAs are left to you
+- Drafts that Google saved for your account are never overwritten, unless formpilot left them itself
 
 **Presets**
 - `formpilot preset save NAME FORM ...` stores a form with its answers and options; `formpilot run NAME` sends it. `--set` and `-n` can be changed for one run
