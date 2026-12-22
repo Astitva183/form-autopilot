@@ -1,4 +1,6 @@
-"""Rich terminal output: form overview, issues, previews."""
+"""Rich terminal output: form overview, issues, previews.
+
+Form text goes through escape(): Rich would read "[optional]" in a title as markup."""
 
 from __future__ import annotations
 
@@ -6,6 +8,7 @@ import json
 from typing import Iterable, List, Optional
 
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
@@ -69,7 +72,7 @@ def form_overview(form: Form, changes: Optional[List[str]] = None, source: str =
     console.print(Panel(head, title="Google Form", border_style="cyan"))
 
     if changes:
-        console.print(Panel("\n".join(f"• {c}" for c in changes), title="Changed since last fetch",
+        console.print(Panel("\n".join(f"• {escape(c)}" for c in changes), title="Changed since last fetch",
                             border_style="yellow"))
 
     n = len(form.pages)
@@ -80,7 +83,7 @@ def form_overview(form: Form, changes: Optional[List[str]] = None, source: str =
         nxt = p.default_next(n)
         if p.next_page is not None:
             title += f"  (then → {_page_label(form, nxt)})"
-        t = Table(title=title, title_justify="left", show_lines=False, expand=True)
+        t = Table(title=escape(title), title_justify="left", show_lines=False, expand=True)
         t.add_column("key", style="green", no_wrap=True)
         t.add_column("question", ratio=3)
         t.add_column("type", no_wrap=True)
@@ -88,14 +91,15 @@ def form_overview(form: Form, changes: Optional[List[str]] = None, source: str =
         t.add_column("answer format", ratio=3)
         t.add_column("notes", ratio=2, style="dim")
         for f in p.fields:
-            t.add_row(f.key, f.display_title, f.type.label, "✱" if f.required else "", _format_cell(f), _notes(form, f),
+            t.add_row(escape(f.key), escape(f.display_title), f.type.label, "✱" if f.required else "",
+                      escape(_format_cell(f)), escape(_notes(form, f)),
                       style=None if f.supported else "dim strike")
         console.print(t)
         for s in p.static_items:
-            console.print(f"  [dim]{s}[/dim]")
+            console.print(f"  [dim]{escape(s)}[/dim]")
     if form.unsupported:
         console.print(f"[yellow]! {len(form.unsupported)} field(s) can't be filled without signing in "
-                      f"(file upload): {', '.join(f.key for f in form.unsupported)}[/yellow]")
+                      f"(file upload): {escape(', '.join(f.key for f in form.unsupported))}[/yellow]")
 
 
 def form_markdown(form: Form) -> str:
@@ -111,7 +115,7 @@ def form_markdown(form: Form) -> str:
         for f in p.fields:
             cells = [f"`{f.key}`", f.display_title, f.type.label, "yes" if f.required else "",
                      _format_cell(f), _notes(form, f)]
-            lines.append("| " + " | ".join(c.replace("|", "\\|") for c in cells) + " |")
+            lines.append("| " + " | ".join(" ".join(c.split()).replace("|", "\\|") for c in cells) + " |")
         lines.append("")
     return "\n".join(lines)
 
@@ -132,7 +136,7 @@ def issues_table(results: Iterable[RowResult], show_fixed: bool = True, limit: i
                 continue
             count += 1
             if count <= limit:
-                t.add_row(str(r.index + 1), f"[{style[i.level]}]{i.level}[/]", i.key, i.message)
+                t.add_row(str(r.index + 1), f"[{style[i.level]}]{i.level}[/]", escape(i.key), escape(i.message))
     if count:
         console.print(t)
         if count > limit:
@@ -150,7 +154,7 @@ def show_answers(form: Form, r: RowResult, title: str = "Preview") -> None:
         shown = ", ".join(val) if isinstance(val, list) else str(val)
         if f.is_choice and not f.multi and val not in f.choices:
             shown = f"Other: {shown}"
-        t.add_row(f.display_title, shown)
+        t.add_row(escape(f.display_title), escape(shown))
     console.print(t)
 
 

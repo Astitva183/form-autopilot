@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import List, Optional
 
 import questionary
+from rich.markup import escape
 from rich.panel import Panel
 
 from . import store
@@ -33,8 +35,19 @@ SHOW = "Show the form again"
 QUIT = "Quit"
 
 
+class NoConsole(Exception):
+    """There is no terminal to ask questions in (Git Bash, CI, pipes)."""
+
+
 def _ask(q):
-    ans = q.ask()
+    try:
+        ans = q.ask()
+    except EOFError:  # Ctrl-D, or no input at all
+        if not sys.stdin.isatty():
+            raise NoConsole from None
+        raise KeyboardInterrupt from None
+    except OSError as e:
+        raise NoConsole from e
     if ans is None:  # Ctrl-C
         raise KeyboardInterrupt
     return ans
@@ -42,12 +55,27 @@ def _ask(q):
 
 def _int(prompt: str, default: int) -> int:
     return int(_ask(questionary.text(prompt, default=str(default),
-                                     validate=lambda s: s.isdigit() and int(s) > 0 or "enter a positive number")))
+                                     validate=lambda s: s.isdecimal() and int(s) > 0 or "enter a positive number")))
 
 
 def _path(prompt: str, default: str = "", must_exist: bool = False) -> str:
     v = (lambda s: Path(s).expanduser().is_file() or "file not found") if must_exist else (lambda s: bool(s.strip()) or "required")
     return str(Path(_ask(questionary.path(prompt, default=default, validate=v))).expanduser())
+
+
+def _save_path(default: str) -> str:
+    while True:
+        out = _path("Save to:", default)
+        if not Path(out).exists() or _ask(questionary.confirm(f"{out} exists. Replace it?", default=False)):
+            return out
+
+
+def _free_name(name: str) -> Path:
+    """name, or name-2, name-3... so that no file of yours is overwritten."""
+    p, n = Path(name), 2
+    while p.exists():
+        p, n = Path(f"{Path(name).stem}-{n}{Path(name).suffix}"), n + 1
+    return p
 
 
 def _send(form: Form, results: List[RowResult], label: str) -> None:
@@ -96,7 +124,7 @@ def _ai_config():
     return resolve_config(provider, base_url, model or None, key)
 
 
-def _flow(form: Form, form_ref: str, action: str) -> None:
+def _flow(form: Form, action: str) -> None:
     if action == SUBMIT or action == LINKS:
         source = _ask(questionary.select("Where do the answers come from?", choices=[
             "Random answers", "A data file (JSON / CSV / YAML)", "My saved profile, random for the rest"]))
@@ -123,34 +151,34 @@ def _flow(form: Form, form_ref: str, action: str) -> None:
 
     elif action == RANDOM_FILE:
         n = _int("How many responses?", 10)
-        out = _path("Save to:", "responses.json")
+        out = _save_path("responses.json")
         results = random_results(form, n, make_filler(form, None, None, None, 0.25))
         warn_incomplete(results)
         save_rows(out, [r.answers for r in results], form)
-        console.print(f"[green]{n} response(s) saved to {out}[/green] — edit freely, then submit it from the menu")
+        console.print(f"[green]{n} response(s) saved to {escape(out)}[/green] — edit freely, then submit it from the menu")
 
     elif action == AI_API:
         cfg = _ai_config()
         n = _int("How many responses?", 10)
         persona = _ask(questionary.text("Who is answering? (optional, e.g. 'nurses in Kerala')")) or None
         extra = _ask(questionary.text("Extra instructions? (optional)")) or None
-        out = _path("Save to:", "responses.json")
+        out = _save_path("responses.json")
         stopped = None
         with err.status("Asking the AI…") as status:
             try:
                 results, rejected = ai_generate(
                     form, n, cfg, persona=persona, instructions=extra,
                     on_batch=lambda b, ok, bad: status.update(f"Asking the AI… batch {b}: {ok}/{n} valid, {bad} rejected"),
-                    on_retry=lambda msg: status.update(f"Asking the AI… {msg}"))
+                    on_retry=lambda msg: status.update(f"Asking the AI… {escape(msg)}"))
             except AIStopped as e:  # keep what we got before the API gave up
                 results, rejected, stopped = e.results, e.rejected, e
         save_rows(out, [r.answers for r in results], form)
         for r in results:  # so that `submit --data OUT --resume` recognises what is sent from here
             r.source_id = row_id(r.answers)
-        console.print(f"[green]{len(results)} response(s) saved to {out}[/green]"
+        console.print(f"[green]{len(results)} response(s) saved to {escape(out)}[/green]"
                       + (f" ({rejected} rejected)" if rejected else ""))
         if stopped:
-            err.print(f"[yellow]the API stopped after {len(results)} of {n}: {stopped}[/yellow]")
+            err.print(f"[yellow]the API stopped after {len(results)} of {n}: {escape(str(stopped))}[/yellow]")
         if results and _ask(questionary.confirm("Submit them now?", default=False)):
             _send(form, results, Path(out).stem)
 
@@ -159,7 +187,8 @@ def _flow(form: Form, form_ref: str, action: str) -> None:
         persona = _ask(questionary.text("Who is answering? (optional)")) or None
         extra = _ask(questionary.text("Extra instructions? (optional)")) or None
         text = build_prompt(form, n, persona, extra)
-        Path("prompt.md").write_text(text, encoding="utf-8")
+        saved = _free_name("prompt.md")
+        saved.write_text(text, encoding="utf-8")
         copied = False
         try:
             import pyperclip
@@ -168,8 +197,8 @@ def _flow(form: Form, form_ref: str, action: str) -> None:
             copied = True
         except Exception:
             pass
-        console.print(Panel(text if len(text) < 4000 else text[:4000] + "\n…", title="Prompt", border_style="magenta"))
-        console.print(("[green]Copied to the clipboard[/green] and saved" if copied else "Saved") + " to prompt.md. "
+        console.print(Panel(escape(text if len(text) < 4000 else text[:4000] + "\n…"), title="Prompt", border_style="magenta"))
+        console.print(("[green]Copied to the clipboard[/green] and saved" if copied else "Saved") + f" to {saved}. "
                       "Paste it into an AI chat and save the reply (the JSON) to a file.")
         path = _ask(questionary.path("Path of the saved reply (leave blank to stop here):"))
         if path:
@@ -181,7 +210,8 @@ def _flow(form: Form, form_ref: str, action: str) -> None:
                 _send(form, results, Path(path).stem)
 
     elif action == TEMPLATE:
-        out = _path("Save template to (.json / .csv / .yaml):", "answers.json")
+        console.print("[dim].json, .csv or .yaml[/dim]")
+        out = _save_path("answers.json")
         write_template(form, Path(out))
 
     elif action == CHECK:
@@ -200,8 +230,9 @@ NO_CONSOLE_HELP = (
 def run_wizard() -> None:
     try:
         _run_wizard()
-    except Exception as e:  # prompt_toolkit raises this outside a real console (Git Bash, CI, pipes)
-        if type(e).__name__ != "NoConsoleScreenBufferError" and not isinstance(e, (OSError, EOFError)):
+    except Exception as e:
+        # prompt_toolkit has its own error for this on Windows, raised while a question is being built
+        if not isinstance(e, NoConsole) and type(e).__name__ != "NoConsoleScreenBufferError":
             raise
         err.print(f"[red]{NO_CONSOLE_HELP}[/red]")
         raise SystemExit(1)
@@ -217,19 +248,21 @@ def _run_wizard() -> None:
             try:
                 form = get_form(form_ref.strip(), show=True)
             except FormError as e:
-                err.print(f"[red]{e}[/red]")
-                form_ref = _ask(questionary.text("Try another link:"))
+                err.print(f"[red]{escape(str(e))}[/red]")
+                form_ref = _ask(questionary.text("Try another link:", validate=lambda s: bool(s.strip()) or "paste a link"))
         while True:
             action = _ask(questionary.select("What next?", choices=[
                 SUBMIT, RANDOM_FILE, AI_API, AI_PROMPT, TEMPLATE, CHECK, LINKS, SHOW, QUIT]))
             if action == QUIT:
                 return
-            if action == SHOW:
-                get_form(form_ref, show=True)
-                continue
             try:
-                _flow(form, form_ref, action)
+                if action == SHOW:
+                    form = get_form(form_ref.strip(), show=True)
+                else:
+                    _flow(form, action)
             except (DataError, AIError, TemplateError, ValueError, FormError) as e:
-                err.print(f"[red]error:[/red] {e}")
+                err.print(f"[red]error:[/red] {escape(str(e))}")
+            except OSError as e:  # no permission, disk full...
+                err.print(f"[red]error:[/red] {escape(e.strerror or str(e))}" + (f": {escape(str(e.filename))}" if e.filename else ""))
     except KeyboardInterrupt:
         err.print("\n[yellow]bye[/yellow]")

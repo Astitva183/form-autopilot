@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
+from .data_io import read_text
 from .fetcher import FormError, NetworkError
 from .schema import Form
 
@@ -34,7 +36,7 @@ def save_form(form: Form, path: Optional[Path] = None) -> Path:
 def load_form_file(path: str) -> Form:
     hint = "save one with: formpilot fetch FORM_LINK --json form.json"
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        data = json.loads(read_text(Path(path)))
     except (json.JSONDecodeError, UnicodeDecodeError):
         raise FormError(f"{path} is not a form schema ({hint})") from None
     if not isinstance(data, dict) or "form_id" not in data or "pages" not in data:
@@ -69,11 +71,17 @@ def diff_forms(old: Form, new: Form) -> List[str]:
         changes.append(f"pages: {len(old.pages)} -> {len(new.pages)}")
     o = {f.param: f for f in old.fields}
     n = {f.param: f for f in new.fields}
-    for p in n.keys() - o.keys():
+    for p in (p for p in n if p not in o):
         changes.append(f"added: {n[p].display_title} ({n[p].type.label}, key {n[p].key})")
-    for p in o.keys() - n.keys():
+    for p in (p for p in o if p not in n):
         changes.append(f"removed: {o[p].display_title} (key {o[p].key})")
-    for p in o.keys() & n.keys():
+    old_heads, new_heads = ([pg.header_id for pg in form.pages] for form in (old, new))
+
+    def target(goto: Optional[int], heads: List[Optional[int]]) -> Any:
+        """Where a jump leads, independent of page numbers (they shift when a page is added)."""
+        return goto if goto is None or goto < 0 or goto >= len(heads) else (heads[goto] or "first page")
+
+    for p in (p for p in n if p in o):
         a, b = o[p], n[p]
         if a.display_title != b.display_title:
             changes.append(f"renamed: {a.display_title!r} -> {b.display_title!r}")
@@ -86,6 +94,13 @@ def diff_forms(old: Form, new: Form) -> List[str]:
             new_ = [c for c in b.choices if c not in a.choices]
             bits = ([f"-{gone}"] if gone else []) + ([f"+{new_}"] if new_ else []) or ["reordered"]
             changes.append(f"{b.display_title}: options {' '.join(bits)}")
+        elif [target(x.goto, old_heads) for x in a.options] != [target(x.goto, new_heads) for x in b.options]:
+            changes.append(f"{b.display_title}: answers lead to different pages")
+        if a.has_other != b.has_other:
+            changes.append(f"{b.display_title}: 'Other' {'added' if b.has_other else 'removed'}")
+        rule_a, rule_b = (x.validation.describe() if x.validation else "none" for x in (a, b))
+        if rule_a != rule_b:
+            changes.append(f"{b.display_title}: rule {rule_a} -> {rule_b}")
     return changes
 
 
@@ -115,5 +130,6 @@ def load_form(ref: str, *, use_cache_on_error: bool = True) -> Tuple[Form, Optio
         return cached, None, "cache"
     old = load_cached(form.form_id)
     changes = diff_forms(old, form) if old else None
-    save_form(form)
+    with contextlib.suppress(OSError):  # a read-only folder is no reason to stop: this is only a cache
+        save_form(form)
     return form, changes, "live"
