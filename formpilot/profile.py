@@ -53,9 +53,9 @@ def load_profile(path: Optional[str] = None) -> Dict[str, Any]:
     p = Path(path).expanduser() if path else profile_path()
     if not p.exists():
         return {}
-    from .data_io import load_yaml
+    from .data_io import load_yaml, read_text
 
-    data = load_yaml(p.read_text(encoding="utf-8"), str(p)) or {}
+    data = load_yaml(read_text(p), str(p), as_text=True) or {}
     if not isinstance(data, dict):
         raise ValueError(f"{p}: expected key: value pairs")
     return data

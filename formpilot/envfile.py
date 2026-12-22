@@ -19,6 +19,8 @@ from typing import Dict, List, Optional, Sequence
 
 _LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
 
+_QUOTED = re.compile(r"""^(?:"((?:[^"\\]|\\.)*)"|'([^']*)')\s*(?:#.*)?$""")  # "value"  # comment
+
 
 def default_paths() -> List[Path]:
     return [Path.cwd() / ".env", Path.home() / ".formpilot" / ".env"]
@@ -33,12 +35,13 @@ def parse(text: str) -> Dict[str, str]:
         if not m:
             continue
         key, val = m.group(1), m.group(2)
-        if len(val) >= 2 and val[0] == val[-1] and val[0] in "\"'":
-            quote, val = val[0], val[1:-1]
-            if quote == '"':
+        quoted = _QUOTED.match(val)
+        if quoted:
+            val = quoted.group(1) if quoted.group(1) is not None else quoted.group(2)
+            if quoted.group(1) is not None:
                 val = val.replace("\\n", "\n").replace('\\"', '"')
         else:
-            val = re.split(r"\s+#", val, maxsplit=1)[0].strip()
+            val = re.split(r"(?:^|\s)#", val, maxsplit=1)[0].strip()
         out[key] = val
     return out
 
