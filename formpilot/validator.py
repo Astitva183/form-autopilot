@@ -18,6 +18,7 @@ from .keys import normalize_label, same_but_typo, signs
 from .schema import SUBMIT, Field, Form, QType, Validation
 from .templating import RANDOM, Context, TemplateError, render
 
+_NUMBER_RE = re.compile(r"[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?")  # float() also takes "nan" and "1_000"
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 URL_RE = re.compile(r"^(https?://)?[\w-]+(\.[\w-]+)+(:\d+)?(/\S*)?$", re.I)
 
@@ -219,10 +220,9 @@ def check_validation(v: Optional[Validation], text: str) -> Optional[str]:
     a = v.args
     msg = v.message or v.describe()
     if v.kind == "number":
-        try:
-            num = float(text)
-        except ValueError:
+        if not _NUMBER_RE.fullmatch(text):
             return f"not a number ({msg})"
+        num = float(text)
         ok = {
             "gt": lambda: num > a[0], "ge": lambda: num >= a[0], "lt": lambda: num < a[0],
             "le": lambda: num <= a[0], "eq": lambda: num == a[0], "ne": lambda: num != a[0],
@@ -385,7 +385,10 @@ def normalize(f: Field, raw: Any) -> Tuple[Any, List[Issue]]:
         elif isinstance(raw, dt.date):
             d, tm = raw, None
         else:
-            parsed = parse_date(_as_text(raw), dt.date.today().year)
+            text = _as_text(raw)
+            parsed = parse_date(text, dt.date.today().year)
+            if not parsed and not f.date_has_year:
+                parsed = parse_date(text, 2024)  # 29 February, asked for without a year
             if not parsed:
                 return err(f"{raw!r} is not a date (use YYYY-MM-DD{' HH:MM' if f.date_has_time else ''})")
             d, tm = parsed
@@ -421,6 +424,18 @@ def _branch_target(f: Field, value: Any) -> Optional[int]:
         if o.is_other:
             return o.goto
     return None
+
+
+def columns_taken(form: Form, f: Field, answers: Dict[str, Any]) -> Set[str]:
+    """Columns that other rows of the same grid use, when each column can be picked only once."""
+    if f.column_group is None:
+        return set()
+    out: Set[str] = set()
+    for other in form.pages[f.page].fields:
+        if other.column_group == f.column_group and other.key != f.key and other.key in answers:
+            got = answers[other.key]
+            out.update(got if isinstance(got, list) else [got])
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -487,7 +502,12 @@ def validate_row(form: Form, row: Dict[str, Any], index: int = 0, *,
                 continue
             val, issues = normalize(f, raw)
             res.issues.extend(issues)
-            if val is not None:
+            taken = columns_taken(form, f, res.answers)
+            twice = [v for v in (val if isinstance(val, list) else [val]) if v in taken]
+            if val is not None and twice:
+                res.issues.append(Issue("error", f.key, f"{twice[0]!r} is already used in another row; "
+                                                        "each column can be picked only once"))
+            elif val is not None:
                 res.answers[f.key] = val
                 target = _branch_target(f, val)
                 if target is not None:

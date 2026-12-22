@@ -26,14 +26,16 @@ weights file::
 from __future__ import annotations
 
 import datetime as dt
+import math
 import random
 import re
 import string
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set
 
 from ..keys import normalize_label
 from ..schema import Field, Form, QType
-from ..validator import Resolver, check_validation
+from ..validator import Resolver, RowResult, check_validation, columns_taken, match_option
+from .pattern_text import text_matching
 from .rules import Rule, as_date, as_number, find_option, parse_rules, yaml_spellings
 
 PRESETS = ("positive", "negative", "neutral", "extreme", "uniform")
@@ -65,12 +67,19 @@ class RandomFiller:
         self.fill_blanks = fill_blanks
 
         self.rng = random.Random(seed)
-        self.faker = Faker(locale) if locale else Faker()
+        try:
+            self.faker = Faker(locale) if locale else Faker()
+        except AttributeError:
+            raise ValueError(f"unknown locale {locale!r}; use one like en_IN, de_DE or ja_JP") from None
+        self.form = form
+        self._title_rules = self._rules()
         if seed is not None:
             self.faker.seed_instance(seed)
         weights = dict(weights or {})
-        self.skip_optional = float(weights.pop("_skip_optional", skip_optional))
+        self.skip_optional = _share(weights.pop("_skip_optional", skip_optional), "_skip_optional")
         self.scale_preset = weights.pop("_scales", None)
+        if self.scale_preset is not None and self.scale_preset not in PRESETS:
+            raise ValueError(f"_scales: unknown preset {self.scale_preset!r}; use one of {', '.join(PRESETS)}")
         raw_rules = weights.pop("_rules", None)
         self.weights: Dict[str, Any] = {}
         # (field key, id of its weights value) -> (option weights, "Other" weight). Weights
@@ -122,10 +131,11 @@ class RandomFiller:
         spec = self.spec_for(f, answers)
         if _is_skip(spec):
             return None
-        if f.multi:
-            return self._multi(f, spec)
-        if f.is_choice:
-            return self._single(f, spec)
+        if f.is_choice or f.multi:
+            taken = columns_taken(self.form, f, answers) if self.form and answers else set()
+            if taken and len(taken) >= len(f.choices):
+                return None  # no column left for this row
+            return self._multi(f, spec, taken) if f.multi else self._single(f, spec, taken)
         bounds = _range_of(spec)
         if bounds is not None:
             return self._date_in(f, *bounds) if f.type == QType.DATE else self._number_in(f, *bounds)
@@ -148,6 +158,8 @@ class RandomFiller:
             if f.required:
                 raise ValueError(f"{where}: {f.display_title!r} is required, so it can't be skipped")
             return
+        if isinstance(spec, dict) and "_skip" in spec:
+            _share(spec["_skip"], f"{where}: _skip")
         bounds = _range_of(spec)
         if bounds is not None and not (f.multi or f.is_choice):
             lo, hi = bounds
@@ -207,6 +219,7 @@ class RandomFiller:
         elif spec is not None and not isinstance(spec, dict):  # one fixed option
             spec = {spec: 1}
         if isinstance(spec, dict):
+            other = self._other_weight(f, spec, where)
             w = [0.0] * len(choices)
             unknown = []
             for name, weight in spec.items():
@@ -218,14 +231,15 @@ class RandomFiller:
                         continue
                     unknown.append(str(name))
                     continue
-                if not isinstance(weight, (int, float)) or isinstance(weight, bool) or weight < 0:
-                    raise ValueError(f"{where}: weight for {name!r} should be a number, got {weight!r}")
-                w[choices.index(opt)] = float(weight)
+                w[choices.index(opt)] = _weight(name, weight, where)
             if unknown:
                 hint = f"; presets: {', '.join(PRESETS)}" if f.type in (QType.LINEAR_SCALE, QType.RATING, QType.GRID) else ""
                 raise ValueError(f"{where}: {', '.join(map(repr, unknown))} not in options "
                                  f"({', '.join(choices)}){hint}")
-            if not any(w) and not self._other_weight(f, spec):  # only _skip etc. given
+            if not any(w) and not other:
+                if any(not str(name).startswith("_") for name in spec):
+                    raise ValueError(f"{where}: all weights are 0; give the options you want a weight above 0")
+                # only _skip etc. given
                 w = [1.0] * len(choices)
             return w
         if self.scale_preset and f.type in (QType.LINEAR_SCALE, QType.RATING, QType.GRID):
@@ -253,16 +267,24 @@ class RandomFiller:
                              f"(options: {', '.join(f.choices)}); for text options list them instead")
         return w
 
-    def _other_weight(self, f: Field, spec: Any) -> float:
-        if not f.has_other or not isinstance(spec, dict):
+    def _other_weight(self, f: Field, spec: Any, where: str = "") -> float:
+        """How likely a typed "Other" answer is, next to the weights of the options."""
+        if not f.has_other or spec is None or (isinstance(spec, str) and spec in PRESETS):
             return 0.0
-        for name in ("_other", "Other", "other"):
-            if name in spec and find_option(f, name) is None:
-                return float(spec[name])
+        if not isinstance(spec, dict):  # `place: Other` or `place: [Paris, Other]`
+            spec = {name: 1 for name in (spec if isinstance(spec, list) else [spec])}
+        for name, weight in spec.items():
+            if name == "_other" or (str(name).lower() == "other" and find_option(f, name) is None):
+                return _weight(name, weight, where or f"weights for {f.key}")
         return 0.0
 
-    def _other_text(self) -> str:
-        return self.faker.word().capitalize()
+    def _other_text(self, f: Field) -> str:
+        word = ""
+        for _ in range(10):
+            word = self.faker.word().capitalize()
+            if match_option(f, word)[0] is None:  # else it would count as picking that option
+                break
+        return word
 
     def _weights_and_other(self, f: Field, spec: Any) -> tuple:
         key = (f.key, id(spec))
@@ -271,29 +293,40 @@ class RandomFiller:
             hit = self._option_cache[key] = (self._option_weights(f, spec), self._other_weight(f, spec))
         return hit
 
-    def _single(self, f: Field, spec: Any) -> Any:
+    def _single(self, f: Field, spec: Any, taken: Set[str]) -> Any:
         choices = f.choices
         w, ow = self._weights_and_other(f, spec)
+        if taken:
+            free = [(c, x) for c, x in zip(choices, w) if c not in taken]
+            choices = [c for c, _ in free]
+            w = [x for _, x in free] if any(x for _, x in free) else [1.0] * len(free)
         if not choices or (ow and self.rng.random() < ow / (ow + sum(w))):
-            return self._other_text()
+            return self._other_text(f)
         return self.rng.choices(choices, weights=w, k=1)[0]
 
-    def _multi(self, f: Field, spec: Any) -> List[str]:
-        choices = f.choices
+    def _multi(self, f: Field, spec: Any, taken: Set[str]) -> List[str]:
         w, ow = self._weights_and_other(f, spec)
-        lo, hi = 1, max(1, len(choices))
+        free = [(c, x) for c, x in zip(f.choices, w) if c not in taken]
+        likely = [(c, x) for c, x in free if x > 0]
         v = f.validation
+        lo, hi = 1, max(1, len(free) + bool(ow))
         if v and v.kind == "checkbox" and v.args:
             n = int(v.args[0])
             lo, hi = {"at_least": (n, max(n, hi)), "at_most": (1, n), "exactly": (n, n)}.get(v.op, (lo, hi))
-        k = self.rng.randint(lo, min(hi, len(choices))) if choices else 0
-        picked = self._weighted_sample(choices, w, k)
-        if ow and self.rng.random() < 0.3:
-            picked.append(self._other_text())
-        return [c for c in choices if c in picked] + [p for p in picked if p not in choices]
+        # with an "Other" weight: always when nothing else has one, else in 3 of 10 answers
+        with_other = bool(ow) and (not likely or self.rng.random() < 0.3)
+        room = hi - with_other
+        k = self.rng.randint(min(max(lo - with_other, 0 if with_other else 1), room), max(room, 0))
+        picked = self._weighted_sample(likely, min(k, len(likely)))
+        need = lo - with_other - len(picked)
+        if need > 0:  # the count rule asks for more than the weights allow: add unlikely ones
+            picked += self._weighted_sample([(c, 1.0) for c, x in free if x <= 0], need)
+        if len(picked) + with_other < lo and f.has_other and not with_other:
+            with_other = True
+        return [c for c in f.choices if c in picked] + ([self._other_text(f)] if with_other else [])
 
-    def _weighted_sample(self, items: Sequence[str], weights: Sequence[float], k: int) -> List[str]:
-        pool = [(i, w) for i, w in zip(items, weights) if w > 0] or list(zip(items, [1.0] * len(items)))
+    def _weighted_sample(self, items: Sequence[tuple], k: int) -> List[str]:
+        pool = list(items)
         out = []
         for _ in range(min(k, len(pool))):
             pick = self.rng.choices(range(len(pool)), weights=[w for _, w in pool], k=1)[0]
@@ -344,6 +377,9 @@ class RandomFiller:
             candidate = self._guess_text(f)
             if v and v.kind == "text" and v.op == "contains" and v.args:
                 candidate = f"{v.args[0]} {candidate}"
+            if v and v.kind == "regex" and v.args and v.op in ("matches", "regex_contains") \
+                    and check_validation(v, candidate):
+                candidate = text_matching(str(v.args[0]), self.rng) or candidate
             if v and v.kind == "length" and v.args:
                 n = int(v.args[0])
                 if v.op == "max_chars":
@@ -353,7 +389,7 @@ class RandomFiller:
                         candidate += " " + self.faker.sentence()
             if not check_validation(v, candidate):
                 return candidate
-        return candidate  # regex rules we could not satisfy: the validator will say so
+        return candidate  # a rule we could not satisfy: the validator will say so
 
     def _number(self, f: Field) -> str:
         return self._pick_number(*self._number_range(f))
@@ -372,7 +408,12 @@ class RandomFiller:
     def _pick_number(self, lo: float, hi: float) -> str:
         if float(lo).is_integer() and float(hi).is_integer():
             return str(self.rng.randint(int(lo), int(max(lo, hi))))
-        return f"{self.rng.uniform(lo, hi):.2f}"
+        if hi <= lo:
+            return f"{lo:.12g}"
+        # enough decimals for narrow ranges: 0.001 to 0.004 needs more than 0.00
+        digits = max(2, 2 - math.floor(math.log10(hi - lo)))
+        text = f"{self.rng.uniform(lo, hi):.{digits}f}"
+        return text if lo <= float(text) <= hi else f"{(lo + hi) / 2:.12g}"
 
     def _number_range(self, f: Field) -> tuple:
         """The usual (min, max) for a number answer, from its validation or its title."""
@@ -392,7 +433,8 @@ class RandomFiller:
             hi = max(hi, lo + 50)
         elif op in ("lt", "le") and a:
             hi = a[0] - (1 if op == "lt" else 0)
-            lo = min(lo, hi - 50)
+            if lo > hi:  # "at most 10" means 1 to 10, not -40 to 10
+                lo = 0 if hi >= 0 else hi - 50
         elif op == "eq" and a:
             lo = hi = a[0]
         elif op == "ne" and a:
@@ -402,8 +444,8 @@ class RandomFiller:
     def _guess_text(self, f: Field) -> str:
         t = normalize_label(f.title)
         fk = self.faker
-        for pattern, make in self._rules():
-            if re.search(pattern, t):
+        for pattern, make in self._title_rules:
+            if pattern.search(t):
                 return str(make())
         if f.type == QType.PARAGRAPH:
             return fk.paragraph(nb_sentences=self.rng.randint(2, 4))
@@ -416,7 +458,7 @@ class RandomFiller:
             fn = getattr(fk, name, None)
             return fn if callable(fn) else fallback
 
-        return [
+        rules = [
             (r"\b(e ?mail|mail id|gmail)\b", fk.email),
             (r"\bfirst name\b|\bgiven name\b", fk.first_name),
             (r"\b(last name|surname|family name)\b", fk.last_name),
@@ -442,6 +484,19 @@ class RandomFiller:
              lambda: fk.sentence(nb_words=r.randint(6, 16))),
             (r"\bpassword\b", lambda: "".join(r.choices(string.ascii_letters + string.digits, k=10))),
         ]
+        return [(re.compile(pattern), make) for pattern, make in rules]
+
+
+def _weight(name: Any, weight: Any, where: str) -> float:
+    if not isinstance(weight, (int, float)) or isinstance(weight, bool) or not 0 <= weight < math.inf:
+        raise ValueError(f"{where}: weight for {name!r} should be a number, got {weight!r}")
+    return float(weight)
+
+
+def _share(v: Any, where: str) -> float:
+    if not isinstance(v, (int, float)) or isinstance(v, bool) or not 0 <= v <= 1:
+        raise ValueError(f"{where} should be a number from 0 to 1, got {v!r}")
+    return float(v)
 
 
 def _range_of(spec: Any) -> Optional[tuple]:
@@ -462,7 +517,12 @@ def _text_of(v: Any) -> str:
 
 
 def random_rows(form: Form, n: int, filler: RandomFiller) -> List[Dict[str, Any]]:
-    """Generate n complete rows (branch-aware) using validate_row's page walk."""
+    return [r.answers for r in random_results(form, n, filler)]
+
+
+def random_results(form: Form, n: int, filler: RandomFiller) -> List[RowResult]:
+    """Generate n complete rows (branch-aware) using validate_row's page walk.
+    A row is not ok when the form asks for something random answers can't give."""
     from ..templating import Context
     from ..validator import validate_row
 
@@ -470,5 +530,5 @@ def random_rows(form: Form, n: int, filler: RandomFiller) -> List[Dict[str, Any]
     rows = []
     for i in range(n):
         ctx = Context(index=i, rng=filler.rng, faker=filler.faker)
-        rows.append(validate_row(form, {}, i, filler=filler, ctx=ctx, resolver=resolver).answers)
+        rows.append(validate_row(form, {}, i, filler=filler, ctx=ctx, resolver=resolver))
     return rows

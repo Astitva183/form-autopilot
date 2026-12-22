@@ -48,7 +48,9 @@ def describe_field(form: Form, f: Field) -> str:
         line += f" — note: {' '.join(str(f.description).split())[:200]}"
     if f.validation:
         line += f" — rule: {f.validation.describe()}"
-    jumps = [f"{json.dumps(o.value or 'Other')} → {_page_name(form, o.goto)}" for o in f.options if o.goto is not None]
+    if f.column_group is not None:
+        line += " — rule: no two rows of this grid may have the same answer"
+    jumps = [f"{json.dumps(o.value or 'Other', ensure_ascii=False)} → {_page_name(form, o.goto)}" for o in f.options if o.goto is not None]
     if jumps:
         line += f" — branching: {'; '.join(jumps)}"
     return line
@@ -93,7 +95,7 @@ def build_prompt(form: Form, n: int, persona: Optional[str] = None, instructions
         rules.append("Respect branching: when an answer jumps past a page or ends the form, leave out "
                      "the questions on pages that response never reaches.")
     if avoid:
-        rules.append("Do not reuse these answers from earlier batches: " + ", ".join(json.dumps(a) for a in avoid))
+        rules.append("Do not reuse these answers from earlier batches: " + ", ".join(json.dumps(a, ensure_ascii=False) for a in avoid))
     if instructions:
         rules.append(instructions.strip())
     numbered = "\n".join(f"{i}. {r}" for i, r in enumerate(rules, 1))

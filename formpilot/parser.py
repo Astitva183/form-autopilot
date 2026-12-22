@@ -9,7 +9,7 @@ Layout of the array (as far as anyone outside Google knows it)::
     data[3]      file name
     data[14]     "e/<form id>"
 
-    item = [item_id, title, description, type, subs, goto(sections only), ...]
+    item = [item_id, title, description, type, subs, goto(sections only), _, _, grid rule, ...]
     sub  = [entry_id, options, required, labels/row, validation, _, time_flags,
             date_flags, _, _, _, grid_flags]
     option = [text, _, goto, _, is_other]
@@ -39,6 +39,7 @@ _TEXT_OPS = {100: "contains", 101: "not_contains", 102: "url", 103: "email"}
 _LENGTH_OPS = {202: "max_chars", 203: "min_chars"}
 _REGEX_OPS = {299: "regex_contains", 300: "regex_not_contains", 301: "matches", 302: "not_matches"}
 _CHECKBOX_OPS = {200: "at_least", 201: "at_most", 204: "exactly"}
+_ONE_PER_COLUMN = 205  # grid rule "limit to one response per column", stored on the item itself
 _KINDS = {1: ("number", _NUMBER_OPS), 2: ("text", _TEXT_OPS), 6: ("length", _LENGTH_OPS),
           4: ("regex", _REGEX_OPS), 7: ("checkbox", _CHECKBOX_OPS)}
 
@@ -195,6 +196,8 @@ def _parse_item(item: list, page_index: int, km: KeyMaker, resolve, page: Page) 
         if qtype == QType.GRID:
             f.row = (labels or [None])[0] or f"Row {len(fields) + 1}"
             f.multi = _get(sub, 11, 0) == 1
+            if _get(item, 8, 0, 1) == _ONE_PER_COLUMN:
+                f.column_group = _get(item, 0)
         elif qtype == QType.LINEAR_SCALE and labels:
             f.scale_labels = [str(x) for x in labels]
         elif qtype == QType.CHECKBOX:

@@ -46,6 +46,8 @@ def _notes(form: Form, f: Field) -> str:
     jumps = [f"{o.value or 'Other'}→{_page_label(form, o.goto)}" for o in f.options if o.goto is not None]
     if jumps:
         bits.append("branch: " + ", ".join(jumps))
+    if f.column_group is not None:
+        bits.append("each column only once")
     if not f.supported:
         bits.append("needs sign-in, skipped")
     return "; ".join(bits)

@@ -10,13 +10,13 @@ import questionary
 from rich.panel import Panel
 
 from . import store
-from .cli import get_form, make_filler, prepare, send, summary, write_template
+from .cli import get_form, make_filler, prepare, send, summary, warn_incomplete, write_template
 from .data_io import DataError, load_rows, save_rows
 from .display import console, err, issues_table, show_answers
 from .fetcher import FormError
 from .gen.ai_api import PROVIDERS, AIError, AIStopped, generate as ai_generate, resolve_config
 from .gen.ai_prompt import build_prompt
-from .gen.random_gen import random_rows
+from .gen.random_gen import random_results
 from .payload import prefill_link
 from .schema import Form
 from .submitter import parse_delay
@@ -122,8 +122,9 @@ def _flow(form: Form, form_ref: str, action: str) -> None:
     elif action == RANDOM_FILE:
         n = _int("How many responses?", 10)
         out = _path("Save to:", "responses.json")
-        rows = random_rows(form, n, make_filler(form, None, None, None, 0.25))
-        save_rows(out, rows, form)
+        results = random_results(form, n, make_filler(form, None, None, None, 0.25))
+        warn_incomplete(results)
+        save_rows(out, [r.answers for r in results], form)
         console.print(f"[green]{n} response(s) saved to {out}[/green] — edit freely, then submit it from the menu")
 
     elif action == AI_API:

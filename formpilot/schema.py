@@ -125,6 +125,7 @@ class Field:
     date_has_year: bool = True
     time_is_duration: bool = False
     supported: bool = True
+    column_group: Optional[int] = None  # rows of a grid where each column can be picked only once
 
     @property
     def param(self) -> str:

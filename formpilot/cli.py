@@ -10,12 +10,12 @@ import typer
 from rich.markup import escape
 
 from . import __version__, envfile, store
-from .data_io import DataError, load_rows, load_yaml, save_rows
+from .data_io import DataError, load_rows, load_yaml, read_text, save_rows
 from .display import console, err, form_markdown, form_overview, issues_table, show_answers, show_body
 from .fetcher import FormError
 from .gen.ai_api import PROVIDERS, AIError, AIStopped, generate as ai_generate, resolve_config
 from .gen.ai_prompt import build_prompt
-from .gen.random_gen import RandomFiller, random_rows
+from .gen.random_gen import RandomFiller, random_results, random_rows
 from .payload import prefill_link
 from .profile import load_profile, map_profile, profile_path, save_profile
 from .schema import Form, QType
@@ -71,7 +71,7 @@ def load_weights(path: Optional[str]) -> Dict[str, Any]:
     p = Path(path)
     if not p.is_file():
         raise DataError(f"{path} is a folder, not a weights file" if p.is_dir() else f"weights file not found: {path}")
-    data = load_yaml(p.read_text(encoding="utf-8"), path) or {}
+    data = load_yaml(read_text(p), path) or {}
     if not isinstance(data, dict):
         raise DataError(f"{path}: expected key: value pairs")
     return data
@@ -110,6 +110,16 @@ def summary(results: List[RowResult]) -> None:
     fixed = sum(1 for r in results for i in r.issues if i.level == "fixed")
     colour = "green" if ok == len(results) else "yellow"
     console.print(f"[{colour}]{ok}/{len(results)} response(s) valid[/]" + (f", {fixed} value(s) auto-fixed" if fixed else ""))
+
+
+def warn_incomplete(results: List[RowResult]) -> None:
+    """Say which questions random answers could not fill in."""
+    problems = {i.key: i.message for r in results for i in r.errors}
+    if problems:
+        bad = sum(not r.ok for r in results)
+        err.print(f"[yellow]{bad} of {len(results)} response(s) are not complete; random answers can't satisfy:[/yellow]")
+        for key, message in problems.items():
+            err.print(f"  {escape(key)}: {escape(message)}")
 
 
 MARKS = {"ok": "[green]✓[/green]", "dry-run": "[cyan]·[/cyan]", "skipped": "[dim]↷[/dim]", "unsure": "[yellow]?[/yellow]"}
@@ -276,7 +286,9 @@ def generate(
         stopped = None
         if mode == "random":
             filler = make_filler(form, weights, seed, locale, skip_optional)
-            rows = random_rows(form, n, filler)
+            results = random_results(form, n, filler)
+            rows = [r.answers for r in results]
+            warn_incomplete(results)
         elif mode == "ai":
             cfg = resolve_config(provider, base_url, model, api_key, temperature)
             err.print(f"[dim]model {cfg.model} at {cfg.base_url}[/dim]")
