@@ -1,7 +1,7 @@
 import datetime as dt
 
 import pytest
-from conftest import choice_q, make_form
+from conftest import choice_q, make_form, text_q
 
 from formpilot.data_io import load_rows, parse_text, save_rows
 from formpilot.payload import build_body, prefill_link
@@ -145,3 +145,16 @@ def test_a_list_of_blanks_is_no_answer(empty):
 def test_blanks_and_repeats_in_a_list_are_left_out():
     form = make_form(choice_q(1, "Pick", ["A", "B"], kind=4, other=True))
     assert validate_row(form, {"pick": ["A", None, "", "mine", "A", "mine"]}).answers == {"pick": ["A", "mine"]}
+
+
+def test_json_booleans_answer_yes_no_questions():
+    form = make_form(choice_q(1, "Coming?", ["Yes", "No"]), choice_q(2, "Sure?", ["TRUE", "FALSE"], other=True))
+    assert validate_row(form, {"coming": True, "sure": False}).answers == {"coming": "Yes", "sure": "FALSE"}
+
+
+def test_values_that_make_no_sense_are_errors():
+    form = make_form(text_q(1, "Name"), [2, "At", None, 10, [[102, None, 1, None, None, None, [0]]]],
+                     [3, "CV", None, 13, [[103, None, 1]]])
+    res = validate_row(form, {"name": {"first": "A"}, "at": "25:00 pm", "cv": "~no-such-user-here/cv.pdf"}, browser=True)
+    assert res.answers == {} and [i.key for i in res.errors] == ["name", "at", "cv"]
+    assert "file not found" in res.errors[2].message and "no-such-user-here" in res.errors[2].message

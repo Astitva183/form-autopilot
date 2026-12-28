@@ -299,6 +299,8 @@ def parse_time(text: str, duration: bool = False) -> Optional[Tuple[int, int, in
             return None
         h, mi, s, ampm = int(m.group(1)), 0, 0, m.group(2)
     if ampm:
+        if h > 23:
+            return None
         h = h % 12 + (12 if ampm.lower().startswith("p") else 0)
     if mi > 59 or s > 59 or (not duration and h > 23):
         return None
@@ -324,6 +326,14 @@ def parse_date(text: str, default_year: int) -> Optional[Tuple[dt.date, Optional
     return None
 
 
+def _file(name: str) -> Path:
+    p = Path(name.strip())
+    try:
+        return p.expanduser()
+    except RuntimeError:  # "~someone" who has no account here
+        return p
+
+
 def normalize(f: Field, raw: Any) -> Tuple[Any, List[Issue]]:
     """Return (normalized value or None, issues)."""
     issues: List[Issue] = []
@@ -333,6 +343,11 @@ def normalize(f: Field, raw: Any) -> Tuple[Any, List[Issue]]:
         return None, issues
 
     t = f.type
+    if isinstance(raw, dict):
+        return err(f"expected {f.value_hint()}, got a group of values: {raw!r}")
+    if isinstance(raw, bool) and f.is_choice:  # JSON true / false for a Yes / No question
+        words = ("Yes", "True") if raw else ("No", "False")
+        raw = next((opt for opt, _ in (match_option(f, w) for w in words) if opt), raw)
     if t == QType.EMAIL:
         s = _as_text(raw)
         return (s, issues) if EMAIL_RE.match(s) else err(f"{s!r} is not an email address")
@@ -417,9 +432,10 @@ def normalize(f: Field, raw: Any) -> Tuple[Any, List[Issue]]:
         return f"{tm[0]:02d}:{tm[1]:02d}", issues
 
     if t == QType.FILE_UPLOAD:  # browser mode: paths of files on this computer
-        s = _as_text(raw) if not isinstance(raw, list) else ""
-        names = [_as_text(x) for x in raw] if isinstance(raw, list) else [s] if Path(s).expanduser().is_file() else s.split(";")
-        files = [Path(name.strip()).expanduser() for name in names if name.strip()]
+        names = [_as_text(x) for x in raw if not _blank(x)] if isinstance(raw, list) else [_as_text(raw)]
+        if len(names) == 1 and not _file(names[0]).is_file():
+            names = names[0].split(";")
+        files = [_file(name) for name in names if name.strip()]
         missing = [str(p) for p in files if not p.is_file()]
         if missing:
             return err(f"file not found: {', '.join(missing)}")

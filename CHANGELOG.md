@@ -23,6 +23,7 @@ Browser mode for forms that need a Google account, presets, and a full review of
 - Question titles in any script (Hindi, Japanese, Arabic...) can be used as columns
 - `--set` always wins, also when it names a question differently than the data file or preset does (`"Full name=..."` / `full_name`); it used to be ignored then
 - A list with only blanks counts as no answer, so a required question is reported; `null` inside a list is no longer sent as the text "None"
+- JSON `true` / `false` answer Yes / No questions; nested objects, times like `25:00 pm` and unknown `~user` paths are reported instead of sent or crashing
 - `.jsonl` files whose answers contain a line separator (U+2028, common in text pasted from web pages) can be read back
 - Checkbox cells keep options made of emoji or symbols: `👍; Yes` used to arrive as `Yes` only
 
