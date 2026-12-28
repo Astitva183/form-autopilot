@@ -20,6 +20,7 @@ Browser mode for forms that need a Google account, presets, and a full review of
 - A mistyped placeholder such as `{{today+1}}` is an error instead of being sent as text
 - A saved profile no longer answers "Father's name", "Company name" or "Emergency contact number" with your details
 - Question titles in any script (Hindi, Japanese, Arabic...) can be used as columns
+- `--set` always wins, also when it names a question differently than the data file or preset does (`"Full name=..."` / `full_name`); it used to be ignored then
 - Checkbox cells keep options made of emoji or symbols: `👍; Yes` used to arrive as `Yes` only
 
 **Sending**

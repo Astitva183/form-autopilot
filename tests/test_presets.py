@@ -68,3 +68,12 @@ def test_hand_edited_presets_are_checked(fp, text, message):
     presets.path_for("bad").write_text(text, encoding="utf-8")
     assert message in " ".join(fp("run", "bad", code=1).split())
     assert "can't be read" in " ".join(fp("preset", "list").split())
+
+
+def test_set_wins_however_the_question_is_named(fp, tmp_path):
+    (tmp_path / "a.csv").write_text("name,Status\nAsha,Done\nRavi,Done\n", encoding="utf-8")
+    out = fp("submit", "form.json", "--data", "a.csv", "--set", "status=Open", "--dry-run")
+    assert "Open" in out and "Done" not in out and "2 response(s) ready" in out
+    fp("preset", "save", "daily", "form.json", "--set", "Name=Asha", "--set", "status=Done")
+    out = fp("run", "daily", "--set", "Status=Open", "--dry-run")
+    assert "Open" in out and "Done" not in out

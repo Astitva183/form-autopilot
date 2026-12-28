@@ -24,7 +24,7 @@ from .profile import load_profile, map_profile, profile_path, save_profile
 from .schema import Form, QType
 from .submitter import SubmitResult, already_sent, parse_delay, run as run_submit
 from .templating import TemplateError
-from .validator import RowResult, validate_rows
+from .validator import Resolver, RowResult, validate_rows
 
 app = typer.Typer(
     add_completion=False,
@@ -115,13 +115,25 @@ def make_filler(form: Form, weights: Optional[str], seed: Optional[int], locale:
                         fill_blanks=fill_blanks)
 
 
+def apply_sets(form: Form, rows: List[Dict[str, Any]], sets: Dict[str, str]) -> List[Dict[str, Any]]:
+    """Put the --set answers into every row. They win over the file's own answer, also
+    when the two name the question differently ("Full name" / full_name); of two for the
+    same question the last one counts, so `run --set` can change a preset's."""
+    resolver = Resolver(form)
+    by_key = {resolver.resolve(name) or name: value for name, value in sets.items()}
+    columns = {col for row in rows for col in row}
+    replaced = {col for col in columns if not str(col).startswith("_") and resolver.resolve(col) in by_key}
+    return [{**{col: v for col, v in row.items() if col not in replaced}, **by_key} for row in rows]
+
+
 def prepare(form: Form, rows: List[Dict[str, Any]], *, filler: Optional[RandomFiller] = None,
             use_profile: bool = False, sets: Optional[Dict[str, str]] = None, browser: bool = False) -> List[RowResult]:
     profile = load_profile()
     defaults = map_profile(form, profile) if use_profile else {}
     if use_profile and not profile:
         err.print(f"[yellow]profile is empty ({escape(str(profile_path()))}); add details with `formpilot profile set`[/yellow]")
-    rows = [{**row, **(sets or {})} for row in rows]
+    if sets:
+        rows = apply_sets(form, rows, sets)
     return validate_rows(form, rows, filler=filler, profile=profile, defaults=defaults,
                          rng=filler.rng if filler else None, browser=browser)
 
