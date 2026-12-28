@@ -77,3 +77,9 @@ def test_every_format_reads_back_what_it_wrote(tmp_path, fmt):
 
 def test_jsonl_from_windows():
     assert parse_text('{"a": 1}\r\n\r\n{"a": 2}\r\n', "jsonl") == [{"a": 1}, {"a": 2}]
+
+
+def test_csv_that_names_its_separator():
+    assert parse_text("sep=;\r\nname;note\r\nAsha;a, b\r\n", "csv") == [{"name": "Asha", "note": "a, b"}]
+    with pytest.raises(DataError, match="line 3: more cells"):
+        parse_text("sep=|\nname\nAsha|x\n", "csv")

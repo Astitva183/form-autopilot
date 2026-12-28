@@ -16,6 +16,7 @@ Browser mode for forms that need a Google account, presets, and a full review of
 **Answers are never changed behind your back**
 - A different answer is no longer taken for a typo: Tuesday / Thursday, Satisfied / Unsatisfied, 10-30 / 10-20, Ireland / Iceland, O+ / O-. Real typos ("Cofee") are still fixed
 - YAML files keep values as typed: `+919876543210`, `010203`, `14:05` and `Yes` used to become other values
+- CSV files that start with `sep=;` (written for Excel) are read correctly
 - CSV: rows with shifted cells and two columns with the same name are errors; empty Excel rows are ignored; comma-separated checkbox cells (Google Sheets) work; line breaks in cells are kept
 - A mistyped placeholder such as `{{today+1}}` is an error instead of being sent as text
 - A saved profile no longer answers "Father's name", "Company name" or "Emergency contact number" with your details

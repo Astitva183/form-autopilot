@@ -104,11 +104,15 @@ _FENCE = re.compile(r"```[a-zA-Z]*\s*\n(.*?)```", re.S)
 
 
 def _read_table(text: str, delim: str, src: str) -> List[Row]:
+    told = re.match(r"\ufeff?sep=(.)\r?\n", text, re.I)  # a first line that tells Excel the separator
+    if told:
+        delim, text = told.group(1), text[told.end():]
     header = re.sub(r'"[^"]*"', "", text.split("\n", 1)[0])  # ignore separators inside quoted titles
-    if delim == "," and "," not in header and ";" in header:
+    if not told and delim == "," and "," not in header and ";" in header:
         delim = ";"  # Excel in many European locales
     # read from a stream, not a list of lines: a quoted cell can span lines (Alt+Enter in Excel)
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=delim)
+    above = 1 if told else 0
     try:
         names = [c.strip() for c in next(reader, [])]
         rows = []
@@ -116,20 +120,20 @@ def _read_table(text: str, delim: str, src: str) -> List[Row]:
             if not any(c.strip() for c in cells):
                 continue  # empty line, or the ",,," that Excel leaves at the end
             if any(c.strip() for c in cells[len(names):]):
-                raise DataError(f"{src} line {reader.line_num}: more cells than columns; "
+                raise DataError(f"{src} line {reader.line_num + above}: more cells than columns; "
                                 f"put quotes around text that contains {delim!r}")
             row: Row = dict.fromkeys(n for n in names if n)
             for name, cell in zip(names, cells):
                 if not name or not cell.strip():
                     continue
                 if row[name] is not None:
-                    raise DataError(f"{src} line {reader.line_num}: two columns are called {name!r}; "
+                    raise DataError(f"{src} line {reader.line_num + above}: two columns are called {name!r}; "
                                     "use the question keys as column names to tell them apart")
                 row[name] = cell
             rows.append(row)
         return rows
     except csv.Error as e:
-        raise DataError(f"{src} line {reader.line_num}: {e}") from None
+        raise DataError(f"{src} line {reader.line_num + above}: {e}") from None
 
 
 def load_rows(path: str) -> List[Row]:
