@@ -32,6 +32,7 @@ Browser mode for forms that need a Google account, presets, and a full review of
 **Sending**
 - A response whose reply got lost is marked `unsure` instead of being sent again, which could create duplicates
 - A form that closes or asks for sign-in partway stops the run; those rows used to be counted as sent
+- `--limit 10 --resume` sends the next 10 rows; it used to stop after the first 10. `-n 5` with a data file means its first 5 rows; it used to be ignored and every row was sent
 - `--resume` recognises rows by content, so an edited or reordered file doesn't skip rows that were never sent
 - Ctrl+C is logged and says how to continue; forms whose branches loop forever are reported
 

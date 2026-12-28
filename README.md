@@ -142,7 +142,7 @@ Every fetch is cached in `./.formpilot/forms/`. When the form has changed since 
 | `--set key=value` | The same answer in every row (repeatable). For checkboxes: `--set "place=Cafe; Home"`. |
 | `--dry-run` | Validate and preview, send nothing. `--show-body` prints the exact POST body. |
 | `--delay 2-6` | Random pause between responses, in seconds (default `1-3`). |
-| `--start-row`, `--limit` | Send only part of the file. |
+| `--start-row`, `--limit` | Send only part of the file. `--limit 10 --resume` sends the next 10 rows each time you run it. |
 | `--resume` | Skip rows a previous run already sent (from the run log). Rows are recognised by content, so you can edit or reorder the file in between. |
 | `--browser` | Send with a real browser and your Google account. `--headless` hides the window. |
 | `--yes` | Skip the confirmation (for cron). |

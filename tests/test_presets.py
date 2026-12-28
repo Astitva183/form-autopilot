@@ -89,3 +89,25 @@ def test_fix_never_drops_rows_from_the_file_itself(fp, tmp_path):
     data.write_text("name,status\nRavi,Maybe\n", encoding="utf-8")
     assert "no valid rows" in fp("validate", "form.json", "a.csv", "--fix", "clean.csv", code=1)
     assert "Asha" in (tmp_path / "clean.csv").read_text(encoding="utf-8")
+
+
+def test_n_with_a_data_file_means_the_first_rows(fp, tmp_path):
+    (tmp_path / "a.csv").write_text("name,status\n" + "".join(f"P{i},Done\n" for i in range(5)), encoding="utf-8")
+    assert "2 response(s) ready" in fp("submit", "form.json", "--data", "a.csv", "-n", "2", "--dry-run")
+    assert "1 response(s) ready" in fp("submit", "form.json", "--data", "a.csv", "-n", "2", "--limit", "1", "--dry-run")
+    assert fp("links", "form.json", "--data", "a.csv", "-n", "2").count("usp=pp_url") == 2
+    fp("preset", "save", "all", "form.json", "--data", "a.csv")
+    assert "5 response(s) ready" in fp("run", "all", "--dry-run")
+    assert "2 response(s) ready" in fp("run", "all", "-n", "2", "--dry-run")
+
+
+def test_limit_and_resume_send_the_next_rows(fp, tmp_path, monkeypatch):
+    from formpilot import submitter
+
+    sent = []
+    monkeypatch.setattr(submitter, "submit_body", lambda http, form, body: sent.append(body["entry.101"]) or submitter.Reply("ok", 200, "ok"))
+    (tmp_path / "a.csv").write_text("name,status\n" + "".join(f"P{i},Done\n" for i in range(5)), encoding="utf-8")
+    for expected in (["P0", "P1"], ["P2", "P3"], ["P4"], []):
+        fp("submit", "form.json", "--data", "a.csv", "--limit", "2", "--resume", "--yes", "--delay", "0")
+        assert sent == expected
+        sent.clear()

@@ -402,7 +402,7 @@ def _rows_for(form: Form, data: Optional[str], random_: bool, n: int, use_profil
 # options that `submit` and `preset save` share
 _DATA = typer.Option(None, "--data", "-d", help="Answers file, one response per row.")
 _RANDOM = typer.Option(False, "--random", "-r", help="Use random answers.")
-_N = typer.Option(1, "-n", min=1, help="With --random/--profile/--set: how many responses.")
+_N = typer.Option(None, "-n", min=1, help="How many responses (default 1); with --data: only the first N rows.")
 _SETS = typer.Option(None, "--set", "-s", help="KEY=VALUE answer for every row (repeatable).")
 _PROFILE = typer.Option(False, "--profile", help="Fill blanks from your saved profile.")
 _FILL_RANDOM = typer.Option(False, "--fill-random", help="Fill blanks in --data rows with random answers.")
@@ -411,7 +411,7 @@ _SEED = typer.Option(None, help="Random seed (repeatable answers).")
 _LOCALE = typer.Option(None, help="Faker locale, e.g. en_IN.")
 _SKIP_OPTIONAL = typer.Option(0.25, min=0, max=1, help="Chance an optional question is left blank (random).")
 _DELAY = typer.Option("1-3", help="Seconds to wait between responses, e.g. 2 or 2-6.")
-_LIMIT = typer.Option(None, min=1, help="Send at most this many rows.")
+_LIMIT = typer.Option(None, min=1, help="Send at most this many rows. With --resume: the next ones.")
 _BROWSER = typer.Option(False, "--browser", "-b", help="Send with a real browser and your Google account (see `auth login`).")
 _HEADLESS = typer.Option(False, "--headless", help="With --browser: don't show the window.")
 _DRY_RUN = typer.Option(False, "--dry-run", help="Validate and preview, send nothing.")
@@ -424,7 +424,7 @@ def submit(
     form_ref: str = typer.Argument(..., metavar="FORM", help=FORM_HELP),
     data: Optional[str] = _DATA,
     random_: bool = _RANDOM,
-    n: int = _N,
+    n: Optional[int] = _N,
     sets: Optional[List[str]] = _SETS,
     use_profile: bool = _PROFILE,
     fill_random: bool = _FILL_RANDOM,
@@ -444,11 +444,20 @@ def submit(
 ) -> None:
     """Submit responses: from a file, random, your profile, or --set values."""
     with errors():
-        opts = SubmitOptions(form=form_ref, data=data, random=random_, n=n, set=parse_sets(sets), profile=use_profile,
+        opts = SubmitOptions(form=form_ref, data=data, random=random_, set=parse_sets(sets), profile=use_profile,
                              fill_random=fill_random, weights=weights, seed=seed, locale=locale,
                              skip_optional=skip_optional, delay=delay, limit=limit,
                              browser=use_browser, headless=headless)
+        set_count(opts, n)
         submit_with(opts, dry_run=dry_run, yes=yes, resume=resume, start_row=start_row, body=show_body_)
+
+
+def set_count(opts: SubmitOptions, n: Optional[int]) -> None:
+    """-n: how many responses. A data file already has its rows, so there it's a limit."""
+    if n is not None and opts.data:
+        opts.limit = min(n, opts.limit or n)
+    elif n is not None:
+        opts.n = n
 
 
 def plan(opts: SubmitOptions, session: Any = None) -> Tuple[Form, List[RowResult]]:
@@ -474,14 +483,13 @@ def _submit_with(opts: SubmitOptions, session: Any, dry_run: bool, yes: bool, re
     log = store.run_log_path(form, log_name or (Path(opts.data).stem if opts.data else "generated"))
     skip = already_sent(results, log) if resume else set()
     results = results[start_row - 1:]
-    if opts.limit is not None:
-        results = results[:opts.limit]
     if not results:
         raise ValueError("no rows to send")
 
     todo = [r for r in results if r.index not in skip]
     if len(todo) < len(results):
         console.print(f"[dim]{len(results) - len(todo)} row(s) were already sent by an earlier run[/dim]")
+    todo = todo[:opts.limit]  # after leaving out those: `--limit 10 --resume` sends the next 10
     if not todo:
         console.print("[green]nothing left to send[/green]")
         return
@@ -526,8 +534,7 @@ def run(
     """Submit with a saved preset, e.g. `formpilot run daily`."""
     with errors():
         opts = presets.load(name)
-        if n is not None:
-            opts.n = n
+        set_count(opts, n)
         opts.set.update(parse_sets(sets))
         submit_with(opts, dry_run=dry_run, yes=yes, resume=resume, log_name=f"preset-{name}")
 
@@ -538,7 +545,7 @@ def preset_save(
     form_ref: str = typer.Argument(..., metavar="FORM", help=FORM_HELP),
     data: Optional[str] = _DATA,
     random_: bool = _RANDOM,
-    n: int = _N,
+    n: Optional[int] = _N,
     sets: Optional[List[str]] = _SETS,
     use_profile: bool = _PROFILE,
     fill_random: bool = _FILL_RANDOM,
@@ -554,10 +561,11 @@ def preset_save(
 ) -> None:
     """Save a form with its answers and options under a short name. Takes the same options as `submit`."""
     with errors():
-        opts = SubmitOptions(form=form_ref, data=data, random=random_, n=n, set=parse_sets(sets), profile=use_profile,
+        opts = SubmitOptions(form=form_ref, data=data, random=random_, set=parse_sets(sets), profile=use_profile,
                              fill_random=fill_random, weights=weights, seed=seed, locale=locale,
                              skip_optional=skip_optional, delay=delay, limit=limit,
                              browser=use_browser, headless=headless)
+        set_count(opts, n)
         if presets.path_for(name).exists() and not force:
             raise ValueError(f"there already is a preset called {name!r}; replace it with --force")
         with open_browser(use_browser, headless=True) as session:
@@ -617,7 +625,7 @@ def links(
     form_ref: str = typer.Argument(..., metavar="FORM", help=FORM_HELP),
     data: Optional[str] = typer.Option(None, "--data", "-d", help="Answers file."),
     random_: bool = typer.Option(False, "--random", "-r", help="Use random answers."),
-    n: int = typer.Option(1, "-n", min=1, help="With --random/--profile/--set: how many links."),
+    n: Optional[int] = typer.Option(None, "-n", min=1, help="How many links (default 1); with --data: only the first N rows."),
     sets: Optional[List[str]] = typer.Option(None, "--set", "-s", help="KEY=VALUE (repeatable)."),
     use_profile: bool = typer.Option(False, "--profile"),
     fill_random: bool = typer.Option(False, "--fill-random"),
@@ -631,7 +639,7 @@ def links(
     with errors():
         form = get_form(form_ref)
         set_values = parse_sets(sets)
-        rows = _rows_for(form, data, random_, n, use_profile, set_values)
+        rows = _rows_for(form, data, random_, n or 1, use_profile, set_values)[:n]
         filler = make_filler(form, weights, seed, locale, skip_optional, fill_blanks=random_ or fill_random)
         results = prepare(form, rows, filler=filler, use_profile=use_profile, sets=set_values)
         if any(not r.ok for r in results):
