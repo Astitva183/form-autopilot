@@ -14,7 +14,7 @@ from typer.testing import CliRunner
 from formpilot import browser, cli, store
 from formpilot.browser import check_prefilled, foreign_draft, split_answers
 from formpilot.payload import build_body, prefill_link
-from formpilot.validator import validate_row, validate_rows
+from formpilot.validator import validate_row
 
 SECTION = [900, "Page two", None, 8, None, None]
 FORM = make_form(text_q(1, "Name"), choice_q(2, "Topics", ["A", "B"], kind=4, other=True), SECTION, text_q(3, "Comment", required=0),

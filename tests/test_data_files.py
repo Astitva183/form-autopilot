@@ -1,6 +1,6 @@
 """Answers must arrive exactly as typed, whatever the file format."""
 import pytest
-from conftest import choice_q, make_form, text_q
+from conftest import choice_q, make_form
 
 from formpilot import envfile
 from formpilot.data_io import DataError, load_rows, parse_text, save_rows
