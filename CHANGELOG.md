@@ -34,6 +34,7 @@ Browser mode for forms that need a Google account, presets, and a full review of
 **Random answers**
 - `Other` works as a fixed answer or in a list, and counts towards "select exactly N"
 - Texts for pattern rules like `[A-Z]{2}\d{4}`, grids limited to one answer per column, sensible numbers for "at most 10" and narrow ranges
+- Checkbox grids limited to one answer per column get an answer in every row, and texts obey "must not contain" rules
 - `generate` lists the questions random answers can't fill
 
 **AI mode**

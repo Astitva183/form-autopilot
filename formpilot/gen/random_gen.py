@@ -310,6 +310,9 @@ class RandomFiller:
         likely = [(c, x) for c, x in free if x > 0]
         v = f.validation
         lo, hi = 1, max(1, len(free) + bool(ow))
+        if f.column_group is not None and self.form:  # each column once: leave one for every row below
+            rows = [x.key for x in self.form.pages[f.page].fields if x.column_group == f.column_group]
+            hi = max(1, len(free) - (len(rows) - 1 - rows.index(f.key)))
         if v and v.kind == "checkbox" and v.args:
             n = int(v.args[0])
             lo, hi = {"at_least": (n, max(n, hi)), "at_most": (1, n), "exactly": (n, n)}.get(v.op, (lo, hi))
@@ -377,6 +380,8 @@ class RandomFiller:
             candidate = self._guess_text(f)
             if v and v.kind == "text" and v.op == "contains" and v.args:
                 candidate = f"{v.args[0]} {candidate}"
+            if v and v.kind == "text" and v.op == "not_contains" and v.args:  # e.g. a user name without spaces
+                candidate = candidate.replace(str(v.args[0]), "")
             if v and v.kind == "regex" and v.args and v.op in ("matches", "regex_contains") \
                     and check_validation(v, candidate):
                 candidate = text_matching(str(v.args[0]), self.rng) or candidate

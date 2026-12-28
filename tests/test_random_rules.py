@@ -81,3 +81,14 @@ def test_generate_says_what_it_could_not_fill(tmp_path):
     store.save_form(make_form(text_q(1, "Name"), [2, "Your CV", None, 13, [[102, None, 1]]]), form)
     r = CliRunner().invoke(cli.app, ["generate", str(form), "-n", "3", "-o", str(tmp_path / "out.json")])
     assert r.exit_code == 0 and "3 of 3 response(s) are not complete" in r.output and "your_cv" in r.output
+
+
+def test_checkbox_grid_leaves_a_column_for_every_row():
+    rows = [[100 + i, [["A"], ["B"], ["C"]], 1, [name]] + [None] * 7 + [[1]] for i, name in enumerate(["x", "y", "z"])]
+    form = make_form([1, "Grid", None, 7, rows, None, None, None, [[None, 205]]])
+    got = random_rows(form, 50, RandomFiller(form, seed=1))
+    assert all(r.ok for r in validate_rows(form, got)) and all(len(r) == 3 for r in got)
+
+
+def test_text_that_must_not_contain_something():
+    assert all(" " not in v for v in values(text_q(1, "Nickname for the board", [[2, 101, [" "]]])))
