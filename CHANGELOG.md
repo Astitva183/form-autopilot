@@ -56,7 +56,7 @@ Browser mode for forms that need a Google account, presets, and a full review of
 - The wizard survives file errors, asks before replacing a file and refreshes the form
 - Editor links are turned into the public link; `forms.gle` links work without `https://`
 - `fetch` also reports changed rules, branching and "Other"; `links` accepts `--weights`, `--locale` and `--skip-optional`
-- Random generation is about 3x faster, checking data about 40% faster
+- Random generation is about 3x faster, checking data about 40% faster, and preparing responses for forms with hundreds of questions about 3x faster
 
 ## v1.1.0 — 2026-12-19
 

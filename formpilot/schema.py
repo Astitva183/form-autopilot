@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from enum import IntEnum
+from functools import cached_property
 from typing import Any, Dict, List, Optional
 
 SUBMIT = -1  # page "index" meaning: submit the form after this point
@@ -208,12 +209,12 @@ class Form:
     def fillable(self) -> List[Field]:
         return [f for f in self.fields if f.supported]
 
+    @cached_property
+    def _by_key(self) -> Dict[str, Field]:
+        return {f.key: f for f in self.fields}
+
     def get_field(self, key: str) -> Field:
-        for p in self.pages:
-            for f in p.fields:
-                if f.key == key:
-                    return f
-        raise KeyError(key)
+        return self._by_key[key]
 
     @property
     def unsupported(self) -> List[Field]:
