@@ -25,6 +25,10 @@ Browser mode for forms that need a Google account, presets, and a full review of
 - `.jsonl` files whose answers contain a line separator (U+2028, common in text pasted from web pages) can be read back
 - Checkbox cells keep options made of emoji or symbols: `👍; Yes` used to arrive as `Yes` only
 
+**Your files are safe**
+- When the AI returns nothing usable, `generate` reports an error instead of replacing the output file with an empty one
+- `validate --fix` refuses to write over the file it checks when that would delete the invalid rows, and never writes an empty file
+
 **Sending**
 - A response whose reply got lost is marked `unsure` instead of being sent again, which could create duplicates
 - A form that closes or asks for sign-in partway stops the run; those rows used to be counted as sent

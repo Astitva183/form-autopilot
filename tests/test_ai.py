@@ -146,3 +146,20 @@ def test_cli_saves_partial_ai_results(tmp_path, synth, monkeypatch):
                            env={"COLUMNS": "300"})
     assert r.exit_code == 1 and "stopped after 1 of 5" in r.output, r.output
     assert json.loads(out.read_text(encoding="utf-8"))["responses"][0]["full_name"] == "Ann"
+
+
+def test_an_ai_that_gives_nothing_usable_keeps_the_old_file(tmp_path, synth, monkeypatch):
+    from typer.testing import CliRunner
+
+    from formpilot import cli
+    from formpilot.gen import ai_api
+    from formpilot.store import save_form
+
+    schema, out = tmp_path / "form.json", tmp_path / "ai.json"
+    save_form(synth, schema)
+    out.write_text("my earlier answers", encoding="utf-8")
+    monkeypatch.setattr(ai_api, "chat", lambda *a, **k: "Sorry, I can't help with that.")
+    r = CliRunner().invoke(cli.app, ["generate", str(schema), "--mode", "ai", "-n", "3", "-o", str(out),
+                                     "--base-url", "http://localhost:1/v1", "--model", "m"], env={"COLUMNS": "300"})
+    assert r.exit_code == 1 and "try another model" in r.output, r.output
+    assert out.read_text(encoding="utf-8") == "my earlier answers"

@@ -77,3 +77,15 @@ def test_set_wins_however_the_question_is_named(fp, tmp_path):
     fp("preset", "save", "daily", "form.json", "--set", "Name=Asha", "--set", "status=Done")
     out = fp("run", "daily", "--set", "Status=Open", "--dry-run")
     assert "Open" in out and "Done" not in out
+
+
+def test_fix_never_drops_rows_from_the_file_itself(fp, tmp_path):
+    data = tmp_path / "a.csv"
+    data.write_text("name,status\nAsha,done\nRavi,Maybe\n", encoding="utf-8")
+    before = data.read_bytes()
+    assert "would be lost" in fp("validate", "form.json", "a.csv", "--fix", "a.csv", code=1)
+    assert data.read_bytes() == before
+    fp("validate", "form.json", "a.csv", "--fix", "clean.csv")
+    data.write_text("name,status\nRavi,Maybe\n", encoding="utf-8")
+    assert "no valid rows" in fp("validate", "form.json", "a.csv", "--fix", "clean.csv", code=1)
+    assert "Asha" in (tmp_path / "clean.csv").read_text(encoding="utf-8")

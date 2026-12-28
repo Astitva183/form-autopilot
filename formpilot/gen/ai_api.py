@@ -269,4 +269,6 @@ def _generate(form: Form, n: int, cfg: AIConfig, persona: Optional[str], instruc
                 break
         if on_batch:
             on_batch(round_no, len(valid), rejected)
+    if not valid:  # an error, so that no file gets replaced by an empty one
+        raise AIError(f"none of the {rejected} responses the AI wrote fits the form; try another model")
     return valid, rejected

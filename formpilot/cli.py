@@ -378,6 +378,11 @@ def validate(
         summary(results)
         if fix_out:
             good = [r.answers for r in results if r.ok]
+            if not good:
+                raise ValueError(f"no valid rows, so {fix_out} was not written")
+            if bad and fix_out.exists() and fix_out.samefile(data):
+                raise ValueError(f"{fix_out} is the file being checked, and its {bad} invalid row(s) would be lost; "
+                                 "save the valid rows to another file")
             save_rows(str(fix_out), good, form)
             console.print(f"[green]{len(good)} clean row(s) written to {escape(str(fix_out))}[/green]"
                           + (f" ({bad} invalid row(s) left out)" if bad else ""))
