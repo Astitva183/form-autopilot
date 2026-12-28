@@ -594,7 +594,7 @@ def preset_list() -> None:
         for name in presets.names():
             try:
                 o = presets.load(name)
-            except DataError as e:
+            except (DataError, ValueError, OSError) as e:  # one bad file must not hide the others
                 t.add_row(escape(name), "[red]can't be read[/red]", escape(str(e)))
                 continue
             source = o.data or (f"random x{o.n}" if o.random else f"profile x{o.n}" if o.profile else f"set values x{o.n}")

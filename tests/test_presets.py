@@ -111,3 +111,11 @@ def test_limit_and_resume_send_the_next_rows(fp, tmp_path, monkeypatch):
         fp("submit", "form.json", "--data", "a.csv", "--limit", "2", "--resume", "--yes", "--delay", "0")
         assert sent == expected
         sent.clear()
+
+
+def test_a_bad_preset_file_does_not_hide_the_others(fp, tmp_path):
+    fp("preset", "save", "good", "form.json", "--random")
+    (tmp_path / "presets" / "my report.yaml").write_text("form: https://forms.gle/x\n", encoding="utf-8")
+    (tmp_path / "presets" / "broken.yaml").write_text("form: [\n", encoding="utf-8")
+    out = fp("preset", "list")
+    assert "random x1" in out and out.count("can't be read") == 2
