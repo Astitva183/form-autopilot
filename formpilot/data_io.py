@@ -85,7 +85,8 @@ def parse_text(text: str, fmt: str = "json", src: str = "<text>") -> List[Row]:
             raise DataError(f"{src}: invalid JSON ({e})") from e
     if fmt == "jsonl":
         rows = []
-        for n, line in enumerate(text.splitlines(), 1):
+        # not splitlines(): that also cuts at characters JSON allows inside a text (U+2028, U+0085)
+        for n, line in enumerate(re.split(r"\r\n|\r|\n", text), 1):
             if line.strip():
                 try:
                     rows.append(json.loads(line))

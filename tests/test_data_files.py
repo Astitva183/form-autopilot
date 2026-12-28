@@ -3,7 +3,7 @@ import pytest
 from conftest import choice_q, make_form, text_q
 
 from formpilot import envfile
-from formpilot.data_io import DataError, load_rows, parse_text
+from formpilot.data_io import DataError, load_rows, parse_text, save_rows
 from formpilot.profile import load_profile
 from formpilot.templating import Context, TemplateError, render
 from formpilot.validator import validate_rows
@@ -65,3 +65,15 @@ def test_a_mistyped_placeholder_is_an_error_not_an_answer(value):
 def test_placeholder_forms_that_work():
     assert render("{{ random }}", Context()) == render(["{{Random}}"], Context()) == "{{random}}"
     assert -5 <= int(render("{{rand:-5-5}}", Context())) <= 5
+
+
+@pytest.mark.parametrize("fmt", ["json", "jsonl", "yaml", "csv", "tsv"])
+def test_every_format_reads_back_what_it_wrote(tmp_path, fmt):
+    rows = [{"a": "one\u2028two", "b": "x, y; z"}, {"a": '"quoted"\nnext line', "b": "=1+1\t#5"}]
+    path = str(tmp_path / f"rows.{fmt}")
+    save_rows(path, rows)
+    assert load_rows(path) == rows
+
+
+def test_jsonl_from_windows():
+    assert parse_text('{"a": 1}\r\n\r\n{"a": 2}\r\n', "jsonl") == [{"a": 1}, {"a": 2}]
