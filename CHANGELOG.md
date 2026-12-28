@@ -20,6 +20,7 @@ Browser mode for forms that need a Google account, presets, and a full review of
 - A mistyped placeholder such as `{{today+1}}` is an error instead of being sent as text
 - A saved profile no longer answers "Father's name", "Company name" or "Emergency contact number" with your details
 - Question titles in any script (Hindi, Japanese, Arabic...) can be used as columns
+- Checkbox cells keep options made of emoji or symbols: `👍; Yes` used to arrive as `Yes` only
 
 **Sending**
 - A response whose reply got lost is marked `unsure` instead of being sent again, which could create duplicates

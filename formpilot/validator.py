@@ -178,10 +178,17 @@ def split_choices(f: Field, text: str) -> List[str]:
         pos = m.end()
     pieces.append((pos, len(text)))
 
-    def is_option(part: str) -> bool:
-        n = normalize_label(part)
-        return any(part.casefold() == c.strip().casefold() or (n and n == normalize_label(c) and signs(part) == signs(c))
-                   for c in f.choices)
+    def labels(part: str) -> List[str]:
+        # Piece by piece, and symbols as they are: normalize_label() drops them, so "👍; Yes"
+        # as a whole would pass for the option "Yes" and lose an answer.
+        return [normalize_label(x) or x.strip() for x in _SEP.split(part)]
+
+    options = [(c.strip().casefold(), labels(c), normalize_label(c), signs(c)) for c in f.choices]
+
+    def is_option(part: str, whole: bool) -> bool:
+        low, split, label, marks = part.casefold(), labels(part), normalize_label(part), signs(part)
+        return any(low == text or (marks == s and (split == ps or (whole and label != "" and label == n)))
+                   for text, ps, n, s in options)
 
     out: List[str] = []
     rest: List[Tuple[int, int]] = []  # pieces that are no option: typos or "Other" text
@@ -202,7 +209,7 @@ def split_choices(f: Field, text: str) -> List[str]:
     while i < len(pieces):
         for j in range(len(pieces), i, -1):  # longest first: "Yes, please" before "Yes"
             part = text[pieces[i][0]:pieces[j - 1][1]].strip()
-            if part and is_option(part):
+            if part and is_option(part, whole=j == i + 1):
                 flush()
                 out.append(part)
                 i = j

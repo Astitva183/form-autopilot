@@ -71,6 +71,13 @@ def test_checkbox_cells():
     assert split_choices(f, "Coffee; Milk, no sugar") == ["Coffee", "Milk, no sugar"]
 
 
+def test_checkbox_cells_keep_emoji_and_symbol_options():
+    form = make_form(choice_q(1, "React", ["👍", "👎", "%", "Yes", "Yes, please", "C", "C++"], kind=4, other=True))
+    for cell, want in [("👍; Yes", ["👍", "Yes"]), ("Yes, 👎", ["Yes", "👎"]), ("%; Yes", ["%", "Yes"]), ("👍; 👎", ["👍", "👎"]),
+                       ("yes, please; 👍", ["Yes, please", "👍"]), ("C, C++", ["C", "C++"]), ("👍; my own", ["👍", "my own"])]:
+        assert validate_row(form, {"react": cell}).answers == {"react": want}, cell
+
+
 def test_profile_skips_checkboxes_without_that_option():
     form = make_form(choice_q(1, "City", ["Delhi", "Pune"], kind=4))
     assert map_profile(form, {"city": "Goa"}) == {} and map_profile(form, {"city": "Pune"}) == {"city": "Pune"}
