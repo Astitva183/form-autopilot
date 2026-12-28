@@ -347,7 +347,7 @@ def normalize(f: Field, raw: Any) -> Tuple[Any, List[Issue]]:
 
     if f.multi:
         if isinstance(raw, list):
-            items = [_as_text(x) for x in raw]
+            items = [_as_text(x) for x in raw if x is not None]
         else:
             items = split_choices(f, _as_text(raw))
         picked: List[str] = []
@@ -357,7 +357,8 @@ def normalize(f: Field, raw: Any) -> Tuple[Any, List[Issue]]:
                 continue
             opt, note = match_option(f, it)
             if opt is None:
-                other.append(it)
+                if it not in other:
+                    other.append(it)
             else:
                 if note:
                     issues.append(Issue("fixed", f.key, note))
@@ -370,10 +371,10 @@ def normalize(f: Field, raw: Any) -> Tuple[Any, List[Issue]]:
                 return err(f"only one 'Other' answer allowed, got {other}")
             issues.append(Issue("warning", f.key, f"{other[0]!r} will be sent as 'Other'"))
             picked.append(other[0])
+        if not picked:  # only blanks and separators
+            return None, issues
         problem = check_count(f.validation, len(picked))
-        if problem:
-            return err(problem)
-        return (picked or None), issues
+        return err(problem) if problem else (picked, issues)
 
     if f.is_choice:
         s = _as_text(raw)
@@ -428,7 +429,7 @@ def normalize(f: Field, raw: Any) -> Tuple[Any, List[Issue]]:
 
 
 def _blank(v: Any) -> bool:
-    return v is None or (isinstance(v, str) and v.strip() == "") or (isinstance(v, list) and not v)
+    return v is None or (isinstance(v, str) and v.strip() == "") or (isinstance(v, list) and all(map(_blank, v)))
 
 
 def _branch_target(f: Field, value: Any) -> Optional[int]:
@@ -524,6 +525,8 @@ def validate_row(form: Form, row: Dict[str, Any], index: int = 0, *,
                 continue
             val, issues = normalize(f, raw)
             res.issues.extend(issues)
+            if val is None and f.required and not any(i.level == "error" for i in issues):
+                res.issues.append(Issue("error", f.key, "required, but no answer"))
             taken = columns_taken(form, f, res.answers)
             twice = [v for v in (val if isinstance(val, list) else [val]) if v in taken]
             if val is not None and twice:

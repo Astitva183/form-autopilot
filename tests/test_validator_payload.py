@@ -1,5 +1,8 @@
 import datetime as dt
 
+import pytest
+from conftest import choice_q, make_form
+
 from formpilot.data_io import load_rows, parse_text, save_rows
 from formpilot.payload import build_body, prefill_link
 from formpilot.templating import RANDOM, Context, render
@@ -127,3 +130,18 @@ def test_csv_cells_keep_line_breaks_and_commas(tmp_path):
     p = tmp_path / "excel.csv"
     p.write_bytes(b'Name;Notes\r\nAnn;"first\nsecond"\r\nBo;ok\r\n')
     assert load_rows(str(p)) == [{"Name": "Ann", "Notes": "first\nsecond"}, {"Name": "Bo", "Notes": "ok"}]
+
+
+@pytest.mark.parametrize("empty", [[""], [None], [" ", None], " ; ", "|"])
+def test_a_list_of_blanks_is_no_answer(empty):
+    for required in (1, 0):
+        form = make_form(choice_q(1, "Pick", ["A", "B"], kind=4, required=required, other=True))
+        res = validate_row(form, {"pick": empty})
+        assert res.answers == {} and [i.message for i in res.errors] == ["required, but no answer"] * required
+    single = make_form(choice_q(1, "Pick", ["A", "B"], other=True))
+    assert isinstance(empty, str) or not validate_row(single, {"pick": empty}).ok  # not an empty "Other"
+
+
+def test_blanks_and_repeats_in_a_list_are_left_out():
+    form = make_form(choice_q(1, "Pick", ["A", "B"], kind=4, other=True))
+    assert validate_row(form, {"pick": ["A", None, "", "mine", "A", "mine"]}).answers == {"pick": ["A", "mine"]}
